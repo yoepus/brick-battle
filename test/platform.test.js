@@ -2,6 +2,7 @@
  * limits, image caps and cache headers, export/import chunks, Vercel request helpers on/off. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { startServer, Client } from './helpers.js';
 import { makePng } from '../server-lib/png.js';
 import { openDb } from '../server-lib/db.js';
@@ -282,6 +283,19 @@ test('Vercel request helpers off: raw body streams work the same', async (t) => 
 test('catch-all fallback: a rewritten URL with ?path= still routes', async (t) => {
   const srv = await startServer();
   t.after(() => srv.stop());
-  const r = await srv.client().get('/api/[...path]?path=me');
+  const c = srv.client();
+  let r = await c.get('/api/[...path]?path=me');
   assert.equal(r.status, 200); assert.equal(r.json.accounts, true);
+  r = await c.get('/api/index?path=me');
+  assert.equal(r.status, 200); assert.equal(r.json.accounts, true);
+  // deep paths (two and more segments), as vercel.json rewrites them
+  r = await c.get('/api/index?path=admin/me');
+  assert.equal(r.status, 200); assert.equal(r.json.admin, false);
+  assert.equal((await c.post('/api/index?path=admin/login', { name: 'boss', password: 'admin-password-123' })).status, 200);
+  assert.equal((await c.get('/api/index?path=admin/me')).json.admin, true);
+  assert.equal((await c.get('/api/index?path=rooms/ABCD/signal')).status, 401);
+  // vercel.json sends every /api/* path to the one function
+  const vj = JSON.parse(fs.readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'));
+  assert.ok(vj.rewrites.some((w) => w.source === '/api/(.*)' && w.destination === '/api/index?path=$1'));
+  assert.ok(fs.existsSync(new URL('../api/index.js', import.meta.url)));
 });

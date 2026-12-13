@@ -1,5 +1,5 @@
 /* Brick Battle API as ONE plain (req, res) handler: accounts, sessions, saved data, part images,
- * export/import, admin and the online-room signalling. api/[...path].js wraps it for Vercel;
+ * export/import, admin and the online-room signalling. api/index.js wraps it for Vercel;
  * dev/server.mjs and the tests mount the same handler.
  *
  * createHandler(env, { db }) -> handler(req, res) with handler.ctx for tests.
@@ -251,9 +251,10 @@ export function createHandler(env = process.env, opts = {}) {
   // ------------------------------------------------------------ routing
   function routePath(req, url) {
     let p = url.pathname;
-    // Vercel normally passes the original URL to a catch-all function; if it ever hands us the
-    // file route instead, rebuild the path from the catch-all parameter.
-    if (!/^\/api\/./.test(p) || p.includes('[')) {
+    // vercel.json rewrites /api/<anything> to /api/index?path=<anything>. Depending on the platform
+    // the function sees the original URL or the rewritten one; when it is the rewritten one,
+    // rebuild the path from the `path` parameter.
+    if (!/^\/api\/./.test(p) || p === '/api/index' || p.includes('[')) {
       const parts = url.searchParams.getAll('path');
       if (parts.length) p = '/api/' + parts.join('/');
     }

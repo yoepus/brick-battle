@@ -1,7 +1,7 @@
 """End-to-end test of the Vercel layout (Python Playwright, Chromium), run with `npm run test:e2e`.
 
 Ported from the parked server's e2e.py. Starts dev/server.mjs (exactly the Vercel routing: static
-public/ + the api/[...path].js handler) on PGlite in a temp dir, syncs the client first, then:
+public/ + the api/index.js handler) on PGlite in a temp dir, syncs the client first, then:
 register via the UI, build + save a person (Dice), upload a part through the cutout with a
 real photo, mission progress + reading level in Settings, sign out, sign in on a fresh browser
 context (all still there), second account sees nothing (also not by image URL), UI export ->

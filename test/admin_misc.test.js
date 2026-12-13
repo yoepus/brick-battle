@@ -146,7 +146,7 @@ test('static files and headers (as on Vercel)', async (t) => {
   await t.test('no traversal, dotfiles, directory listing or server source', async () => {
     const raw = (p) => new Promise((res) => http.get({ host: '127.0.0.1', port: srv.port, path: p }, (r) => { r.resume(); res(r.statusCode); }));
     for (const p of ['/../package.json', '/%2e%2e/package.json', '/js/../../server-lib/app.js', '/js/', '/lib', '/.env', '/js/%2e%2e%2f%2e%2e%2fpackage.json',
-      '/server-lib/app.js', '/db/schema.sql', '/package.json', '/api/[...path].js', '/dev/server.mjs', '/test/helpers.js', '/vercel.json', '/README.md'])
+      '/server-lib/app.js', '/db/schema.sql', '/package.json', '/api/index.js', '/dev/server.mjs', '/test/helpers.js', '/vercel.json', '/README.md'])
       assert.equal(await raw(p), 404, p);
   });
 
@@ -175,3 +175,15 @@ test('invite rotation: a code removed from INVITE_CODES stops working after a re
   });
   await db.close();
 });
+
+test('admin password pasted with spaces, a line break or quotes still signs in', async (t) => {
+  for (const stored of ['  admin-password-123\n', '"admin-password-123"']) {
+    const srv = await startServer({ ADMIN_PASSWORD: stored });
+    try {
+      assert.equal((await srv.client().post('/api/admin/login', { name: 'boss', password: 'admin-password-123' })).status, 200);
+      assert.equal((await srv.client().post('/api/admin/login', { name: 'boss', password: 'admin-password-12' })).status, 401);
+      assert.equal((await srv.client().post('/api/admin/login', { name: 'boss', password: '' })).status, 401);
+    } finally { await srv.stop(); }
+  }
+});
+

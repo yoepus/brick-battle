@@ -16,6 +16,11 @@ export function makeAdmin(d) {
   const digest = (s) => crypto.createHmac('sha256', key).update(String(s)).digest();
   const wantUser = digest(cfg.adminUser);
   const wantPw = digest(cfg.adminPassword || crypto.randomBytes(16).toString('hex'));
+  // A value pasted into a settings page can pick up a space or line break at either end, or quotes
+  // around it. The password is also accepted without those (it must still be 10+ characters).
+  const tidy = (v) => String(v).trim().replace(/^(["'])(.*)\1$/, '$2').trim();
+  const pwTidy = tidy(cfg.adminPassword || '');
+  const wantPwTidy = digest(pwTidy.length >= 10 ? pwTidy : crypto.randomBytes(16).toString('hex'));
   const rate = (r) => { if (!r.ok) throw new HttpError(429, 'wait', { retryAfter: r.retryAfter }); };
 
   async function log(action, target, detail) {
@@ -45,8 +50,12 @@ export function makeAdmin(d) {
       if (!a.ok || !b2.ok) throw new HttpError(429, 'wait', { retryAfter: Math.max(a.retryAfter, b2.retryAfter) });
       const b = await H.readJson(req, 4096);
       const okUser = crypto.timingSafeEqual(digest(String((b && b.name) || '').trim().toLowerCase()), wantUser);
-      const okPw = crypto.timingSafeEqual(digest(String((b && b.password) || '')), wantPw);
+      const typed = String((b && b.password) || '');
+      const okPw = crypto.timingSafeEqual(digest(typed), wantPw) || crypto.timingSafeEqual(digest(typed.trim()), wantPwTidy);
       if (!(okUser && okPw)) {
+        // Which part was wrong, for the site owner's function log. No values are written.
+        console.warn('[admin] sign-in refused: name ' + (okUser ? 'ok' : 'wrong') + ', password ' + (okPw ? 'ok' : 'wrong') +
+          (okPw ? '' : ', length ' + (typed.trim().length === pwTidy.length ? 'same as' : 'differs from') + ' the stored one'));
         await limits.login.fail(kIp); await limits.login.fail(kAll);
         throw new HttpError(401, 'wrong_key');
       }

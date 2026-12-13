@@ -8,7 +8,7 @@ This repository is the whole website for **Vercel**:
 | path | what it is |
 |---|---|
 | `public/` | the game (static files, served as is) + `public/admin/` (the admin page) |
-| `api/[...path].js` | the ONE Vercel Function: every `/api/*` request |
+| `api/index.js` | the ONE Vercel Function: every `/api/*` request |
 | `server-lib/` | the back end it runs: accounts, sessions, rate limits, saved data, PNG checks, rooms, admin |
 | `db/schema.sql` | all tables; applied automatically on the first request after each deploy |
 | `dev/server.mjs` | local server that routes exactly like Vercel (no Vercel CLI needed) |

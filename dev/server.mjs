@@ -1,7 +1,7 @@
 /* Local dev server that behaves like Vercel for this project (no Vercel CLI needed):
  *  - static files from public/ only (vercel.json "outputDirectory"), with vercel.json "rewrites"
  *    and "headers" applied; no directory listing, no dotfiles, no traversal
- *  - /api/* goes to the same catch-all handler as api/[...path].js
+ *  - /api/* goes to the same catch-all handler as api/index.js
  *  - like Vercel's Node runtime: the request body is pre-read (4.5 MB cap) and exposed through lazy
  *    req.body / req.query / req.cookies "helpers" (turn off with VERCEL_HELPERS=0 to test raw streams),
  *    and x-forwarded-for / x-real-ip / x-vercel-forwarded-for / x-forwarded-proto are OVERWRITTEN

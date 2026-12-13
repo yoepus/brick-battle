@@ -114,7 +114,7 @@
     var f = ev.target;
     api('POST', '/api/admin/login', { name: f.name.value, password: f.password.value }).then(function () {
       f.password.value = ''; $('#login-msg').textContent = ''; show(true);
-    }, function (e) { $('#login-msg').textContent = e.message === 'wait' ? 'Too many tries. Wait a while.' : e.message === 'admin_disabled' ? 'Admin is disabled (set ADMIN_PASSWORD).' : 'Wrong name or password.'; });
+    }, function (e) { $('#login-msg').textContent = e.message === 'wait' ? 'Too many tries. Wait a while.' : e.message === 'admin_disabled' ? 'Admin is disabled (set ADMIN_PASSWORD).' : e.status === 401 ? 'Wrong name or password.' : 'Sign-in did not work (' + (e.status || 'no answer') + ' ' + e.message + ').'; });
   });
   $('#logout').addEventListener('click', function () { api('POST', '/api/admin/logout').then(function () { show(false); }, function () { show(false); }); });
   $('#img-close').addEventListener('click', function () { $('#images').hidden = true; });
