@@ -134,6 +134,7 @@
     mouseR: '<rect x="5.5" y="2.5" width="13" height="19" rx="6.5"/><path d="M12 2.5v7.5M5.5 10h13"/><path d="M12 3.2V10h5.8V9A5.8 5.8 0 0 0 12 3.2z" ' + DOT + '/>',
     move4: '<path d="M12 3v18M3 12h18"/><path d="M9 5.5 12 2.5l3 3M9 18.5l3 3 3-3M5.5 9l-3 3 3 3M18.5 9l3 3-3 3"/>',
     target: '<ellipse cx="12" cy="18.5" rx="8.5" ry="3.2"/><path d="M12 18.5V3.5"/><path d="M12 4h7l-2 3 2 3h-7" ' + DOT + '/>',
+    note: '<path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>',
     speakerOff: '<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16 9l5 6M21 9l-5 6"/>',
     swords: '<path d="M4 3.5h3.5L18 14"/><path d="M20 3.5h-3.5L6 14"/><path d="M15 17l4-4M9 17l-4-4"/><path d="M17.5 15.5l3 3-1.5 1.5-3-3M6.5 15.5l-3 3 1.5 1.5 3-3"/>',
     pow: '<path d="M12.0 1.5 L13.8 7.1 L17.5 5.4 L16.5 9.4 L22.3 10.2 L17.1 12.9 L19.4 16.3 L15.3 16.0 L15.6 21.9 L12.0 17.2 L9.1 20.1 L8.7 16.0 L2.9 17.3 L6.9 12.9 L3.5 10.5 L7.5 9.4 L5.3 4.0 L10.2 7.1z"/><path d="M10 9.5l4 5M14 9.5l-4 5"/>',
@@ -340,7 +341,22 @@
     document.body.classList.add('rl-' + (s.readingLevel === 1 || s.readingLevel === 3 ? s.readingLevel : 2));
     try { if (window.Speech) window.Speech.setEnabled(!!s.speak); } catch (e) { /* ignore */ }
     try { if (window.Sfx) window.Sfx.setEnabled(s.sound !== false); } catch (e) { /* ignore */ }
+    try { if (window.Sfx && window.Sfx.setMusic) { window.Sfx.musicWant = musicWant; window.Sfx.setMusic(s.music !== false); } } catch (e) { /* ignore */ }
     renderEar();
+  }
+  /** v10 music: which tune fits right now. Silence while he reads, spells or counts (nothing may compete with the words). */
+  var QUIET_SCREENS = { word: 1, gate: 1, checkout: 1, mcard: 1 };
+  function musicWant() {
+    var sc = state.screen;
+    if (QUIET_SCREENS[sc]) return null;
+    // a sum or a word is on screen (their "hear" buttons exist only there), also inside a pop-up
+    try { if (document.querySelector('.m-hear, .w-hear')) return null; } catch (e) { /* ignore */ }
+    if (sc === 'play' || sc === 'battle' || sc === 'obattle') {
+      var g = game;
+      if (g && g.mode === 'fight' && !g.over) return g.paused ? null : 'battle';
+      return 'menu';
+    }
+    return 'menu';
   }
   function saveSettings() {
     applySettings();
@@ -674,6 +690,13 @@
         }
       });
       row2.appendChild(sp);
+      var musB = btn({   // v10: music switch (on by default)
+        icon: 'note', word: 'music', cls: (state.settings.music !== false ? 'green' : 'grey') + ' set-music', onClick: function () {
+          state.settings.music = state.settings.music === false; saveSettings();
+          musB.classList.toggle('green', state.settings.music); musB.classList.toggle('grey', !state.settings.music);
+        }
+      });
+      row2.appendChild(musB);
       var gateB = btn({   // GM: parent switch for the free-play gate (one sum + one word before Play); on by default
         icon: 'lock', word: 'gate', cls: (state.settings.gate !== false ? 'green' : 'grey') + ' set-gate', onClick: function () {
           state.settings.gate = state.settings.gate === false; saveSettings();
@@ -6083,7 +6106,8 @@
     var sheetExtra = h('div', 'sheet-extra');
     var sndS = btn({ icon: 'speaker', word: 'sound', cls: 'small', onClick: function () { if (sndBtn) sndBtn.click(); syncSheetIcons(); } });
     var earS = btn({ icon: 'ear', word: 'talk', cls: 'small', onClick: function () { if (earBtn) earBtn.click(); syncSheetIcons(); } });
-    sheetExtra.appendChild(sndS); sheetExtra.appendChild(earS);
+    var musS = btn({ icon: 'note', word: 'music', cls: 'small sheet-music', onClick: function () { state.settings.music = state.settings.music === false; saveSettings(); syncSheetIcons(); } });
+    sheetExtra.appendChild(sndS); sheetExtra.appendChild(earS); sheetExtra.appendChild(musS);
     var de = document.documentElement, canFull = !!(de && (de.requestFullscreen || de.webkitRequestFullscreen));
     if (canFull) {
       var fullB = btn({ icon: 'full', word: 'full', cls: 'small sheet-full', onClick: function () {
@@ -6100,6 +6124,7 @@
     function syncSheetIcons() {
       sndS.classList.toggle('grey', state.settings.sound === false);
       earS.classList.toggle('grey', !state.settings.speak);
+      musS.classList.toggle('grey', state.settings.music === false);
     }
     syncSheetIcons();
     function toggleSheet() { if (s.classList.contains('menu-open')) closeSheet(); else { closeDrawer(); s.classList.add('menu-open'); } }

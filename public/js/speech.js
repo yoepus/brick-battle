@@ -333,6 +333,7 @@
    *  -> Promise<{how: 'word' | 'letters' | 'stopped' | 'none' | 'gone'}>; 'none' = nothing could speak: the app flashes
    *  the letters on screen. */
   function readBack(text, o) {
+    try { if (window.Sfx && window.Sfx.duck) window.Sfx.duck(900 + 110 * String(text || '').length); } catch (e) { /* ignore */ }
     o = o || {};
     var t = String(text == null ? '' : text).toLowerCase().replace(/[^a-z]/g, '').slice(0, 20);
     var my = cancel();
@@ -360,6 +361,7 @@
    * stays silent falls back to the browser voice for that utterance.
    * force: speak even when the ear toggle is off (spelling words must be heard). */
   function sayP(text, o) {
+    try { if (window.Sfx && window.Sfx.duck) window.Sfx.duck(900 + 110 * String(text || '').length); } catch (e) { /* ignore */ }
     o = o || {};
     return new Promise(function (resolve) {
       try {
@@ -380,6 +382,7 @@
   }
 
   function say(text, o) {
+    try { if (window.Sfx && window.Sfx.duck) window.Sfx.duck(900 + 110 * String(text || '').length); } catch (e) { /* ignore */ }
     if (o && typeof o === 'object') return sayP(text, o);
     try {
       if (!enabled) return;
