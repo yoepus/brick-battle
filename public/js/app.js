@@ -5213,6 +5213,56 @@
     teams.slice(0, 3).forEach(function (t, i) { bases[t] = { x: Math.round(pos[i][0] * w), y: Math.round(pos[i][1] * hh), r: R }; });
     return { bases: bases, mid: { x: Math.round(w / 2), y: Math.round(hh / 2 - (teams.length >= 3 ? hh * 0.04 : 0)), r: OBJ.MID_R } };
   }
+  /** v10 "hold the middle" fairness: put the circle where every team's walk from its base is the same length, as near the
+   *  usual spot as that allows. Small maps: walkers go almost straight (measured), so straight-line distance decides.
+   *  Big maps: long trips follow the route finder round water and thick woods, so its route lengths decide.
+   *  Depends only on the map (terrain + seed + size) and the bases: the host and every guest work out the same place. */
+  function fairMid(L, spots) {
+    var teams = Object.keys(spots.bases).sort(), m0 = spots.mid, W = L.W, Hh = L.H, big = W > 3000;
+    if (teams.length < 2) return m0;
+    var bs = teams.map(function (t) { return spots.bases[t]; }), edge = m0.r + 90;
+    function allowed(x, y) {
+      if (x < edge || y < edge || x > W - edge || y > Hh - edge) return false;
+      for (var k = 0; k < bs.length; k++) if (Math.hypot(x - bs[k].x, y - bs[k].y) < bs[k].r + m0.r + 260) return false;
+      return true;
+    }
+    function spread(fn, x, y) { var lo = 1e9, hi = 0; for (var k = 0; k < bs.length; k++) { var v = fn(bs[k], x, y); if (v < lo) lo = v; if (v > hi) hi = v; } return [hi - lo, hi]; }
+    function straight(b, x, y) { return Math.hypot(x - b.x, y - b.y); }
+    // 1. straight lines: the spot with equal distances that is nearest the usual one
+    var best = null, bsc = 1e18, step = big ? 40 : 20;
+    for (var y = edge; y <= Hh - edge; y += step) for (var x = edge; x <= W - edge; x += step) {
+      if (!allowed(x, y)) continue;
+      var sp = spread(straight, x, y), sc = Math.max(0, sp[0] - step) * 8 + Math.hypot(x - m0.x, y - m0.y) * 0.5;
+      if (sc < bsc) { bsc = sc; best = { x: x, y: y }; }
+    }
+    if (!best) return m0;
+    // 2. big maps: compare real routes (bases and the circle are cleared of props, as on the board) round that spot
+    if (big) {
+      var L2 = Object.assign({}, L, { _nav: null, _navV: null, _grid: null });
+      function routeLen(b, x, y) {
+        var r = navPath(L2, b.x, b.y, x, y, false);
+        if (!r) return straight(b, x, y) * 1.6;
+        var len = 0, px = b.x, py = b.y;
+        r.forEach(function (q) { len += Math.hypot(q.x - px, q.y - py); px = q.x; py = q.y; });
+        return len;
+      }
+      var c0 = best, b2 = null, s2 = 1e18;
+      for (var dy = -3; dy <= 3; dy++) for (var dx = -3; dx <= 3; dx++) {
+        var cx = c0.x + dx * 110, cy = c0.y + dy * 110;
+        if (!allowed(cx, cy)) continue;
+        L2.props = L.props.filter(function (p) {
+          if (Math.hypot(p.x - cx, p.y - cy) < m0.r + 70 + p.r) return false;
+          for (var k = 0; k < bs.length; k++) if (Math.hypot(p.x - bs[k].x, p.y - bs[k].y) < bs[k].r + 70 + p.r) return false;
+          return true;
+        });
+        L2._nav = null; L2._navV = null;
+        var sr = spread(routeLen, cx, cy), sc2 = sr[0] * 6 + Math.hypot(cx - c0.x, cy - c0.y) * 0.5;
+        if (sc2 < s2) { s2 = sc2; b2 = { x: cx, y: cy }; }
+      }
+      if (b2) best = b2;
+    }
+    return { x: Math.round(best.x), y: Math.round(best.y), r: m0.r };
+  }
   /** the props cleared round the bases / middle, and short roads from each spot to the nearest existing road */
   function objLayoutFor(G, spots) {
     var areas = [], roads = [], L = makeLayout(G.terrain, G.scene.seed, sceneSize(G.scene)), pts = roadPoints(L.paths, 30).filter(function (q) { return q.x > 30 && q.y > 30 && q.x < WORLD.w - 30 && q.y < WORLD.h - 30; });
@@ -5234,6 +5284,10 @@
   function setObjective(G, cfg, baseClear) {
     G.objCfg = cfg && objModeOK(cfg.mode) ? cfg : null;
     if (G.objCfg) {
+      if (cfg.mode === 'middle' && !cfg.spots.fair) {   // v10: equal walking routes to the circle for every team
+        cfg.spots.fair = true;
+        try { cfg.spots.mid = fairMid(makeLayout(G.terrain, G.scene.seed, sceneSize(G.scene)), cfg.spots); } catch (e) { /* keep the usual spot */ }
+      }
       var lo = objLayoutFor(G, cfg.spots);
       G._objRoads = lo.roads;
       G.clearAround((baseClear || []).concat(lo.areas));
@@ -5429,7 +5483,7 @@
       });
     }
     O.healing = function (u) {
-      if (O.mode !== 'flags' || !G.alive(u) || !(u.hp < u.maxHp)) return false;
+      if (!G.alive(u) || !(u.hp < u.maxHp)) return false;
       var t = u.kind === 'vehicle' ? (u.riders && u.riders.length ? u.riders[0].team : null) : u.team;
       return !!t && !!sp.bases[t] && inBase(u.inVeh || u, t);
     };
@@ -5456,7 +5510,7 @@
     O.step = function (dt) {
       if (O.over || G.over || role === 'guest' || O.destroyed) return;
       respawnStep(dt);
-      if (O.mode === 'flags') { flagsStep(dt); if (!O.over) { healStep(dt); lastStandingStep(); } if (!O.over && role !== 'guest') wavesStep(); } else middleStep(dt);
+      if (O.mode === 'flags') { flagsStep(dt); if (!O.over) { healStep(dt); lastStandingStep(); } if (!O.over && role !== 'guest') wavesStep(); } else { middleStep(dt); if (!O.over) healStep(dt); }   // v10: mending / repair at your own base in both modes
       if (!O.over) clockStep(dt);
     };
     /* ---- computer players ---- */
@@ -5491,10 +5545,28 @@
     }
     function near(p, r) { var a = Math.random() * 6.2832, k = Math.random() * r; return { x: clamp(p.x + Math.cos(a) * k, 50, WORLD.w - 50), y: clamp(p.y + Math.sin(a) * k * 0.8, 50, WORLD.h - 40) }; }
     function inRangeOf(u, en) { if (!en) return false; var w = I.weaponOf(u); return Math.hypot(en.data.x - u.data.x, en.data.y - u.data.y) < (I.rangeOf(w) || 200) * 1.05; }
+    /** whose vehicle is it: the crew's side, else the side it fought for / was placed for */
+    function sideOfVeh(v) {
+      if (v.riders && v.riders.length) return v.riders[0].team;
+      return v.baseTeam || (isTeam(v.homeTeam) ? v.homeTeam : null) || (isTeam(v.data.team) ? v.data.team : null);
+    }
     O.ai = function (u) {
       if (O.over || role === 'guest' || u.hold || u.guard || u.blockade) return false;
       var en = I.nearestEnemy(u), t = u.team, b = sp.bases[t];
       if (!b) return false;
+      // v10: a computer soldier near an EMPTY vehicle of his side (one that came back after being destroyed, or was left)
+      // gets in and uses it again: up to two crew per vehicle, the nearest soldiers within 800.
+      if (u.kind === 'figure' && !u.flagC && !u.inVeh) {
+        if (u.board && G.canBoard(u, u.board) && sideOfVeh(u.board) === t) return true;   // already on his way
+        var veh = null, vd = 800;
+        G.units.forEach(function (v) {
+          if (v.kind !== 'vehicle' || sideOfVeh(v) !== t || !G.canBoard(u, v)) return;
+          if (v.riders.length + G.boardersOf(v).length >= Math.min(2, v.seats)) return;
+          var d0 = H.d(u, { x: v.data.x, y: v.data.y });
+          if (d0 < vd) { vd = d0; veh = v; }
+        });
+        if (veh) { u.board = veh; u.attack = null; u.partyOrder = null; u.drive = null; u.target = { x: veh.data.x, y: veh.data.y }; return true; }
+      }
       var r = roleOf(u);
       if (O.mode === 'flags') {
         var mine = O.flags[t];
