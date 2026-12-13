@@ -8,8 +8,12 @@
  *  guest -> host: hello{name} seat{team} ready{on} army{figs:[{name,w:[k,k]}],vehs:[{b}|{n}]} spr{k,i,n,of,d}
  *                 place{list:[[k,i,x,y]]} o{seq,type,units,x,y,target,prop,dx,dy} pause{on} emote{k,u} resync{} bye{}
  *  host -> guest: welcome{you,mode,phase} lobby{phase,settings,players} army{from,figs,vehs} spr{from,k,i,n,of,d}
- *                 deploy{seed,settings,owners,allies} start{units,human} count{n} go{} ev{l:[...]} units{add,del}
- *                 pause{on,by} zzz{id,on,ai} emote{id,k,u} win{team} lobbyBack{} full{} no{why}
+ *                 deploy{seed,settings,owners,allies} start{units,human,obj} count{n} go{} ev{l:[...]} units{add,del}
+ *                 pause{on,by} zzz{id,on,ai} emote{id,k,u} win{team,obj} lobbyBack{} full{} no{why}
+ *                 armyNo{why:'coins'} (GM: his army was refused - over the coin budget / caps; he picks again)
+ *                 obj{s} (GM: flags / middle state, when it changes and once a second; see objState in app.js)
+ * GM: settings = {terrain, map, fog, gm: battle|flags|middle, clock: minutes, budget: small|medium|large}; armies are
+ * bought with a coin budget (prices from js/missions.js), capped at 16 people + 5 vehicles; players[].c = coins spent.
  * snap (binary, host -> guest): see encodeSnap below.
  */
 (function () {
@@ -27,7 +31,16 @@
     '1v1v1': [[0.03, 0.06, 0.22, 0.44], [0.75, 0.06, 0.22, 0.44], [0.37, 0.6, 0.26, 0.34]]
   };
   var MAPS = { small: { w: 2400, h: 1600 }, big: { w: 5200, h: 3500 } };
-  var ARMY = { small: { p: 4, v: 0 }, mid: { p: 8, v: 2 }, big: { p: 12, v: 4 } };
+  // GM part B: armies are bought with a coin budget (the same for every player) at the mission shop's prices
+  var BUDGETS = { small: 40, medium: 70, large: 110 };
+  var CAPS = { p: 16, v: 5 };              // safety caps per player, whatever the budget
+  var ARMY_ALIAS = { small: 'small', mid: 'medium', big: 'large' };   // (older callers: army sizes -> budgets)
+  var GAME_MODES = ['battle', 'flags', 'middle'];
+  var CLOCKS = { flags: [5, 8, 12], middle: [3, 5, 8] }, CLOCK_DEF = { flags: 8, middle: 5 };
+  /** the preset a clock length brings: budget + map size (the host can change each afterwards) */
+  function clockPreset(min) { return min >= 12 ? { budget: 'large', map: 'big' } : min >= 8 ? { budget: 'medium', map: 'small' } : { budget: 'small', map: 'small' }; }
+  function budgetMap(b) { return b === 'large' ? 'big' : 'small'; }
+  function clockOK(gm, min) { return !!CLOCKS[gm] && CLOCKS[gm].indexOf(min) >= 0; }
   var TERRAINS = ['winter', 'desert', 'forest'];
   var WEAPON_KINDS = ['fists', 'knife', 'pistol', 'smg', 'rifle', 'mg', 'sniper', 'bazooka', 'tool'];
   var ORDER_TYPES = { move: 1, attack: 1, enter: 1, exit: 1, fire: 1, stopFire: 1, hop: 1, flip: 1, attackProp: 1, drive: 1 };
@@ -87,7 +100,7 @@
   /* ---------------- army validation ---------------- */
   function validArmy(m, lim, builtinIds) {
     if (!m || !Array.isArray(m.figs) || !Array.isArray(m.vehs)) return null;
-    if (m.figs.length < 1 || m.figs.length > lim.p || m.vehs.length > lim.v) return null;
+    if (m.figs.length < 1 || m.figs.length > Math.min(lim.p, CAPS.p) || m.vehs.length > Math.min(lim.v, CAPS.v)) return null;
     var figs = [], vehs = [];
     for (var i = 0; i < m.figs.length; i++) {
       var f = m.figs[i];
@@ -105,6 +118,22 @@
       else return null;
     }
     return { figs: figs, vehs: vehs };
+  }
+  /** coins an army costs at the mission shop's prices (read from js/missions.js now): a person = 4 + each weapon he
+   *  carries; a built-in vehicle by its type; a photographed vehicle at the photo price. null = cannot be priced. */
+  function armyCost(a) {
+    var MS = window.BBMissions;
+    if (!a || !MS || typeof MS.personPrice !== 'function') return null;
+    var parts = {};
+    try { (window.Figure.BUILTINS || []).forEach(function (p) { parts[p.id] = p; }); } catch (e) { /* ignore */ }
+    var c = 0;
+    for (var i = 0; i < a.figs.length; i++) { var w = a.figs[i].w || []; c += MS.personPrice(w[0] || 'fists', w[1] || null); }
+    for (i = 0; i < a.vehs.length; i++) {
+      var v = a.vehs[i];
+      if (v.b) { if (!parts[v.b]) return null; c += MS.vehiclePrice(parts[v.b]); }
+      else c += MS.PHOTO_VEHICLE_PRICE;
+    }
+    return isFinite(c) ? c : null;
   }
   function builtinVehicleIds() {
     try { return (window.Figure.BUILTINS || []).filter(function (p) { return p.slot === 'vehicle'; }).map(function (p) { return p.id; }); } catch (e) { return []; }
@@ -180,7 +209,7 @@
   function Session(role, E, o) {
     var S = this;
     S.role = role; S.E = E; S.code = E.code; S.mode = o.mode; S.me = o.me || null; S.phase = 'lobby';
-    S.settings = { terrain: 'winter', map: 'small', army: 'mid', fog: true };
+    S.settings = { terrain: 'winter', map: 'small', budget: 'medium', fog: true, gm: 'battle', clock: 8 };
     S.players = {};          // id -> player
     S.byPeer = {};           // host: peer -> id
     S.handlers = {};
@@ -200,13 +229,16 @@
     var a = Array.prototype.slice.call(arguments, 1), l = (this.handlers[ev] || []).slice();
     for (var i = 0; i < l.length; i++) { try { l[i].apply(null, a); } catch (e) { try { console.warn('online', ev, e); } catch (er) { /* ignore */ } } }
   };
-  Session.prototype.limits = function () { return ARMY[this.settings.army] || ARMY.mid; };
+  Session.prototype.limits = function () { return { p: CAPS.p, v: CAPS.v, coins: BUDGETS[this.settings.budget] || BUDGETS.medium }; };
+  Session.prototype.budget = function () { return BUDGETS[this.settings.budget] || BUDGETS.medium; };
+  /** a validated army within the caps AND the coin budget, or null */
+  Session.prototype.fits = function (a) { var c = a ? armyCost(a) : null; return c != null && c <= this.budget() ? c : null; };
   Session.prototype.seats = function () { return seatsOf(this.mode); };
   Session.prototype.player = function (id) { return this.players[id] || null; };
   Session.prototype.list = function () { var S = this; return Object.keys(S.players).map(function (k) { return S.players[k]; }).sort(function (a, b) { return a.seat - b.seat; }); };
   Session.prototype.mine = function () { return this.players[this.me] || null; };
   Session.prototype.publicPlayers = function () {
-    return this.list().map(function (p) { return { id: p.id, seat: p.seat, team: p.team, name: p.name, ready: !!p.ready, conn: !!p.conn, zzz: !!p.zzz, ai: !!p.ai, nf: p.army ? p.army.figs.length : 0, nv: p.army ? p.army.vehs.length : 0, locked: !!(p.army && p.armyDone) }; });
+    return this.list().map(function (p) { return { id: p.id, seat: p.seat, team: p.team, name: p.name, ready: !!p.ready, conn: !!p.conn, zzz: !!p.zzz, ai: !!p.ai, nf: p.army ? p.army.figs.length : 0, nv: p.army ? p.army.vehs.length : 0, c: p.army ? (armyCost(p.army) || 0) : 0, locked: !!(p.army && p.armyDone) }; });
   };
   Session.prototype.allReady = function () {
     var l = this.list();
@@ -294,6 +326,13 @@
     if (S.phase !== 'lobby') { S.reject('army'); return; }
     var a = validArmy(m, S.limits(), builtinVehicleIds());
     if (!a) { S.reject('army'); return; }
+    if (S.fits(a) == null) {   // GM: over the coin budget (his client is not trusted): "too many coins" on his screen
+      S.reject('coins');
+      p.army = null; p.armyDone = false; p.ready = false; delete S.sprites[p.id]; delete S.inbox[p.id];
+      S.sendTo(p.id, { t: 'armyNo', why: 'coins' });
+      S.broadcastLobby();
+      return;
+    }
     p.army = a; p.armyDone = false; p.ready = false; p.bytes = 0;
     S.inbox[p.id] = { f: {}, v: {} };
     S.sprites[p.id] = { f: [], v: [] };
@@ -383,13 +422,23 @@
     var S = this;
     if (S.role !== 'host' || S.phase !== 'lobby') return;
     if (o.terrain && TERRAINS.indexOf(o.terrain) >= 0) S.settings.terrain = o.terrain;
-    if (o.map && MAPS[o.map]) S.settings.map = o.map;
-    if (o.army && ARMY[o.army] && o.army !== S.settings.army) {
-      S.settings.army = o.army;
-      // armies that no longer fit must be picked again
-      S.list().forEach(function (p) { if (p.army && (p.army.figs.length > S.limits().p || p.army.vehs.length > S.limits().v)) { p.army = null; p.armyDone = false; p.ready = false; } });
+    var st = S.settings, budget = null;
+    // GM: the game mode; each brings its default clock, and the clock its budget + map (each can be changed after)
+    if (o.gm && GAME_MODES.indexOf(o.gm) >= 0 && o.gm !== st.gm) {
+      st.gm = o.gm;
+      if (CLOCKS[o.gm]) { st.clock = CLOCK_DEF[o.gm]; var pr = clockPreset(st.clock); budget = pr.budget; st.map = pr.map; }
+      else { budget = 'medium'; st.map = 'small'; }
     }
-    if (typeof o.fog === 'boolean') S.settings.fog = o.fog;
+    if (o.clock != null && clockOK(st.gm, o.clock)) { st.clock = o.clock; var pc = clockPreset(o.clock); budget = pc.budget; st.map = pc.map; }
+    var ob = o.budget || ARMY_ALIAS[o.army];
+    if (ob && BUDGETS[ob]) { budget = ob; st.map = budgetMap(ob); }
+    if (o.map && MAPS[o.map]) st.map = o.map;
+    if (budget && budget !== st.budget) {
+      st.budget = budget;
+      // armies that no longer fit the budget must be picked again
+      S.list().forEach(function (p) { if (p.army && S.fits(p.army) == null) { p.army = null; p.armyDone = false; p.ready = false; if (p.id === S.me) S.myArmy = null; else if (p.conn) S.sendTo(p.id, { t: 'armyNo', why: 'coins' }); } });
+    }
+    if (typeof o.fog === 'boolean') st.fog = o.fog;
     S.broadcastLobby();
   };
 
@@ -405,6 +454,7 @@
       case 'army': S.onRelayArmy(m); break;
       case 'spr': S.onRelaySprite(m); break;
       case 'full': case 'no': S.emit('refused', m.t === 'full' ? 'full' : (str(m.why, 20) ? m.why : 'no')); break;
+      case 'armyNo': S.myArmy = null; S.emit('armyNo', m.why === 'coins' ? 'coins' : 'army'); break;
       default: S.emit('host', m);
     }
   };
@@ -414,8 +464,10 @@
       var st = m.settings;
       if (TERRAINS.indexOf(st.terrain) >= 0) S.settings.terrain = st.terrain;
       if (MAPS[st.map]) S.settings.map = st.map;
-      if (ARMY[st.army]) S.settings.army = st.army;
+      if (BUDGETS[st.budget]) S.settings.budget = st.budget;
       if (typeof st.fog === 'boolean') S.settings.fog = st.fog;
+      if (GAME_MODES.indexOf(st.gm) >= 0) S.settings.gm = st.gm;
+      if (isInt(st.clock, 1, 60) && (st.gm === 'battle' || clockOK(st.gm, st.clock))) S.settings.clock = st.clock;
     }
     if (FORMATS[m.mode]) S.mode = m.mode;
     if (str(m.phase, 10)) S.phase = m.phase;
@@ -425,7 +477,7 @@
       if (!q || !str(q.id, 8) || !isInt(q.seat, 0, 3) || S.seats().indexOf(q.team) < 0) return;
       var p = S.players[q.id] || (S.players[q.id] = { id: q.id });
       p.seat = q.seat; p.team = q.team; p.name = cleanName(q.name) || p.name || '???'; p.ready = !!q.ready; p.conn = !!q.conn; p.zzz = !!q.zzz; p.ai = !!q.ai;
-      p.nf = isInt(q.nf, 0, 12) ? q.nf : 0; p.nv = isInt(q.nv, 0, 4) ? q.nv : 0; p.armyDone = !!q.locked;
+      p.nf = isInt(q.nf, 0, CAPS.p) ? q.nf : 0; p.nv = isInt(q.nv, 0, CAPS.v) ? q.nv : 0; p.c = isInt(q.c, 0, 9999) ? q.c : 0; p.armyDone = !!q.locked;
       keep[q.id] = true;
     });
     Object.keys(S.players).forEach(function (k) { if (!keep[k]) { delete S.players[k]; delete S.sprites[k]; } });
@@ -433,7 +485,7 @@
   Session.prototype.onRelayArmy = function (m) {
     var S = this;
     if (!str(m.from, 8) || (m.from === S.me && S.myArmy)) return;
-    var a = validArmy(m, ARMY.big, builtinVehicleIds());
+    var a = validArmy(m, CAPS, builtinVehicleIds());
     if (!a) { S.reject('army'); return; }
     var p = S.players[m.from] || (S.players[m.from] = { id: m.from });
     p.army = a;
@@ -495,7 +547,7 @@
       S.sprites[S.me] = { f: figs.map(function (f) { return f.canvas; }), v: vehs.map(function (v) { return v.canvas || null; }) };
       if (S.role === 'host') {
         var a = validArmy(msg, S.limits(), builtinVehicleIds());
-        if (!a) throw new Error('army');
+        if (!a || S.fits(a) == null) throw new Error('army');
         p.army = a; p.armyDone = false; p.ready = false;
         S.ownB64 = store;
         S.checkArmyDone(p);
@@ -557,7 +609,8 @@
   window.BBOnline = {
     available: function () { return !!(NET() && NET().available()); },
     host: host, join: join,
-    FORMATS: FORMATS, ZONES: ZONES, MAPS: MAPS, ARMY: ARMY, TERRAINS: TERRAINS, WEAPON_KINDS: WEAPON_KINDS, GRACE: GRACE,
+    FORMATS: FORMATS, ZONES: ZONES, MAPS: MAPS, TERRAINS: TERRAINS, WEAPON_KINDS: WEAPON_KINDS, GRACE: GRACE,
+    BUDGETS: BUDGETS, CAPS: CAPS, GAME_MODES: GAME_MODES, CLOCKS: CLOCKS, CLOCK_DEF: CLOCK_DEF, armyCost: armyCost, clockPreset: clockPreset,
     zoneOf: zoneOf, seatsOf: seatsOf, cleanName: cleanName,
     encodeSnap: encodeSnap, decodeSnap: decodeSnap, validOrder: validOrder, validArmy: validArmy, pngInfo: pngInfo, b64ToBytes: b64ToBytes,
     FLAGS: { LEFT: F_LEFT, MOVE: F_MOVE, HOP: F_HOP, IN: F_IN, CHUTE: F_CHUTE, DROP: F_DROP, ZZZ: F_ZZZ, AI: F_AI },

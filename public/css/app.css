@@ -1392,3 +1392,114 @@ body.compact .hud-emotes .emote-btn { width: 44px; height: 44px; --ic: 24px; }
   .lobby-foot .emote-btn { width: 42px; height: 42px; --ic: 22px; }
   .lobby-foot { gap: 6px; }
 }
+
+/* ===== GM part D: read-back indicator + visual read-back ===== */
+.w-spk { width: 44px; height: 44px; flex: none; display: flex; align-items: center; justify-content: center; border-radius: 50%; background: #ffd23f; border: 3px solid var(--ink); opacity: 0; transform: scale(.6); transition: opacity .15s, transform .15s; pointer-events: none; }
+.w-spk .ic { width: 26px; height: 26px; }
+.w-spk.on { opacity: 1; transform: scale(1); animation: wspk 0.7s ease-in-out infinite alternate; }
+@keyframes wspk { from { transform: scale(.9); } to { transform: scale(1.12); } }
+.w-rb { display: none; position: absolute; left: 50%; top: 26%; transform: translateX(-50%); z-index: 50; min-width: 150px; min-height: 150px; align-items: center; justify-content: center; background: #fff; border: 5px solid var(--ink); border-radius: 26px; box-shadow: var(--shadow); pointer-events: none; }
+.w-rb.on { display: flex; }
+.w-rb-l { font-size: 110px; font-weight: 800; line-height: 1; animation: wrbl .35s ease-out; }
+@keyframes wrbl { from { transform: scale(.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@media (max-height: 420px) { .w-spk { width: 34px; height: 34px; } .w-spk .ic { width: 20px; height: 20px; } .w-rb { min-width: 100px; min-height: 100px; top: 18%; } .w-rb-l { font-size: 72px; } }
+@media (prefers-reduced-motion: reduce) { .w-spk.on { animation: none; } .w-rb-l { animation: none; } }
+
+/* ===== GM part C: the free-play gate ===== */
+.btn.tile-play { position: relative; }
+.gate-lock { position: absolute; top: 10px; right: 10px; display: flex; align-items: center; gap: 4px; padding: 4px 8px 4px 6px; background: #fff; color: var(--ink); border: 3px solid var(--ink); border-radius: 16px; box-shadow: 0 3px 0 var(--ink); pointer-events: none; }
+.gate-lock .gl-lock { width: 26px; height: 26px; }
+.gate-lock .gl-num, .gate-lock .gl-abc, .gate-chip .gc-step { font-weight: 800; font-size: 16px; line-height: 1; padding: 4px 5px; border-radius: 7px; border: 2px solid var(--ink); background: #ffd23f; }
+.gate-lock .gl-abc, .gate-chip .gc-abc { background: #9fd3ff; text-transform: lowercase; }
+.btn.tile-play .gate-lock .ic { animation: none; }
+.gate-chip { display: flex; align-items: center; gap: 6px; padding: 6px 10px; background: #fff; border: 3px solid var(--ink); border-radius: 18px; }
+.gate-chip .gc-lock { width: 28px; height: 28px; }
+.gate-chip .gc-step { font-size: 20px; opacity: .45; }
+.gate-chip .gc-step.now { opacity: 1; transform: scale(1.12); box-shadow: 0 3px 0 var(--ink); }
+.gate-chip .gc-step.done { opacity: .8; text-decoration: line-through; }
+@media (max-height: 420px) { .gate-lock { top: 6px; right: 6px; padding: 2px 5px; } .gate-lock .gl-lock { width: 18px; height: 18px; } .gate-lock .gl-num, .gate-lock .gl-abc { font-size: 12px; padding: 2px 3px; } .gate-chip { padding: 3px 6px; } .gate-chip .gc-step { font-size: 15px; } .gate-chip .gc-lock { width: 20px; height: 20px; } }
+.gate-lock .gl-num, .gate-lock .gl-abc, .gate-chip .gc-step { white-space: nowrap; }
+
+/* ===== GM part A: objective modes ===== */
+.screen-play.fighting .fp-mode, .screen-play.fighting .fp-clock { display: none !important; }
+.btn.fp-mode, .btn.fp-clock { background: #fff; }
+.obj-hud { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); z-index: 6; display: flex; align-items: center; gap: 10px; padding: 6px 10px; background: rgba(255,255,255,.94); border: 3px solid var(--ink); border-radius: 22px; box-shadow: 0 4px 0 var(--ink); cursor: pointer; user-select: none; }
+.oh-teams { display: flex; gap: 10px; align-items: center; }
+.oh-team { display: flex; align-items: center; gap: 4px; }
+.oh-team.t-blue { --tc: #4a8cff; } .oh-team.t-red { --tc: #ff5a5f; } .oh-team.t-green { --tc: #2fb457; }
+.oh-flag { width: 30px; height: 30px; color: var(--tc); }
+.oh-flag svg path:last-child { fill: var(--tc); }
+.oh-pips { display: flex; gap: 3px; }
+.oh-pip { width: 13px; height: 13px; border-radius: 50%; border: 2.5px solid var(--ink); background: #fff; }
+.oh-pip.on { background: var(--tc); box-shadow: inset 0 -2px 0 rgba(0,0,0,.25); }
+.oh-st { width: 26px; height: 26px; display: flex; align-items: center; justify-content: center; border-radius: 8px; background: #eef1f6; }
+.oh-st .ic { width: 20px; height: 20px; }
+.oh-team[data-st=carried] .oh-st { background: #ffd23f; animation: ohpulse .6s ease-in-out infinite alternate; }
+.oh-team[data-st=dropped] .oh-st { background: #ff8a3c; }
+.oh-bar { width: 96px; height: 18px; border: 3px solid var(--ink); border-radius: 10px; background: #fff; overflow: hidden; }
+.oh-fill { height: 100%; width: 0; background: var(--tc); transition: width .1s linear; }
+.oh-team.holding .oh-bar { box-shadow: 0 0 0 3px var(--tc); }
+.oh-pole { width: 34px; height: 34px; }
+.oh-pole .ic { width: 34px; height: 34px; filter: drop-shadow(0 0 1px var(--ink)) drop-shadow(0 0 1px var(--ink)); }
+.oh-pole.con { animation: ohpulse .5s ease-in-out infinite alternate; }
+.oh-clock { position: relative; width: 52px; height: 52px; flex: none; }
+.oh-ring { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+.oh-ring-bg { fill: #fff; stroke: #dfe4ec; stroke-width: 5; }
+.oh-ring-fg { fill: none; stroke: #33408f; stroke-width: 5; stroke-linecap: round; transition: stroke-dashoffset .1s linear; }
+.oh-time { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 13px; }
+.oh-ot { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; background: #ffd23f; border-radius: 50%; border: 3px solid var(--ink); }
+.oh-ot .ic { width: 18px; height: 18px; }
+.obj-hud.ot .oh-ot { display: flex; animation: ohpulse .7s ease-in-out infinite alternate; }
+.obj-hud.pulse .oh-clock { animation: ohpulse 1s ease-in-out infinite alternate; }
+.obj-hud.pulse .oh-ring-fg { stroke: #ff5a5f; }
+@keyframes ohpulse { from { transform: scale(1); } to { transform: scale(1.1); } }
+.win-score { display: flex; gap: 14px; justify-content: center; margin: 4px 0 10px; }
+.ws-team { display: flex; align-items: center; gap: 6px; padding: 4px 12px; border: 3px solid var(--ink); border-radius: 16px; background: #fff; font-weight: 800; font-size: 26px; }
+.ws-team.t-blue { color: #2f6fe0; } .ws-team.t-red { color: #e0393f; } .ws-team.t-green { color: #1f9447; }
+.ws-team.win { box-shadow: 0 0 0 4px #ffd23f; }
+.ws-team .ws-ic { width: 28px; height: 28px; }
+.ws-n { color: var(--ink); }
+body.compact .obj-hud { top: 4px; gap: 6px; padding: 3px 7px; border-width: 2px; border-radius: 16px; box-shadow: 0 3px 0 var(--ink); }
+body.compact .oh-flag { width: 22px; height: 22px; } body.compact .oh-pip { width: 9px; height: 9px; border-width: 2px; }
+body.compact .oh-st { width: 20px; height: 20px; } body.compact .oh-st .ic { width: 15px; height: 15px; }
+body.compact .oh-bar { width: 56px; height: 13px; border-width: 2px; } body.compact .oh-clock { width: 38px; height: 38px; } body.compact .oh-time { font-size: 10px; }
+body.compact .oh-pole, body.compact .oh-pole .ic { width: 24px; height: 24px; } body.compact .oh-teams { gap: 6px; }
+@media (prefers-reduced-motion: reduce) { .obj-hud.pulse .oh-clock, .obj-hud.ot .oh-ot, .oh-pole.con, .oh-team[data-st=carried] .oh-st { animation: none; } }
+
+/* ===== GM part A + B online: lobby mode / clock / budget, seat coins, "too many coins" ===== */
+.seat-coins { flex: none; align-self: center; margin-right: 6px; display: flex; align-items: center; gap: 3px; background: #fff; border: 2px solid var(--ink); border-radius: 999px; padding: 1px 8px 1px 3px; font-weight: 800; font-size: 15px; --ic: 20px; opacity: .7; }
+.seat-coins.done { opacity: 1; background: #fff4c2; }
+.seat-coins .ic svg { fill: var(--yellow); stroke: var(--ink); }
+.btn.set-btn.budget-btn .lbl .w, .btn.set-btn.clock-btn .lbl .w { font-size: 18px; }
+.btn.set-btn.budget-btn .ic svg { fill: var(--yellow); }
+.set-grp.grp-mode { background: rgba(255,255,255,.45); }
+.pop.coins-no { background: #fff; animation-duration: 1.8s; }
+.coins-no .ic:first-child svg { fill: var(--yellow); }
+.coins-no .cn-x { position: absolute; color: var(--red); --ic: 90px; }
+.coins-no .cn-x svg { stroke: var(--red); stroke-width: 4; }
+.screen-oarmy .cost-box { flex: none; }
+@media (max-height: 520px) {
+  .seat-coins { font-size: 12px; --ic: 15px; padding: 0 6px 0 2px; margin-right: 4px; }
+  .set-grp.ro .btn.set-btn:not(.on) { display: none; }   /* guests on a phone: just the host's choice in each group */
+  .btn.set-btn.budget-btn .lbl .w, .btn.set-btn.clock-btn .lbl .w { font-size: 14px; }
+}
+@media (max-height: 300px) {
+  .seat-coins { font-size: 11px; --ic: 13px; }
+  .btn.set-btn.budget-btn .lbl .w, .btn.set-btn.clock-btn .lbl .w { font-size: 12px; }
+}
+
+.has-obj .hud-emotes { top: 92px; }
+body.compact .has-obj .hud-emotes { top: auto; }
+@media (max-height: 300px) {
+  .lobby-settings { gap: 4px; }
+  .set-grp { padding: 2px; gap: 2px; border-width: 2px; }
+  .btn.set-btn { --btn: 38px; --ic: 16px; --lbl: 9px; padding: 1px 3px; min-width: 40px; }
+}
+/* phones: the score strip sits right of the left button cluster, and is tighter (three teams must fit) */
+body.compact .obj-hud { left: 60%; gap: 4px; padding: 2px 6px; }
+body.compact .oh-teams, body.compact .oh-team { gap: 3px; }
+body.compact .oh-flag { width: 18px; height: 18px; }
+body.compact .oh-pips { gap: 2px; } body.compact .oh-pip { width: 8px; height: 8px; }
+body.compact .oh-st { width: 18px; height: 18px; border-radius: 6px; } body.compact .oh-st .ic { width: 13px; height: 13px; }
+body.compact .oh-clock { width: 34px; height: 34px; } body.compact .oh-time { font-size: 9px; }
+body.compact .obj-middle .oh-bar { width: 46px; }

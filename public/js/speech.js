@@ -149,12 +149,13 @@
     }, 10000);
   }
 
-  /** speak through speechSynthesis; done(true|false) once, when finished or failed */
+  /** speak through speechSynthesis; done(true|false) once: true only when audio really started (onstart) and
+   *  ended; false on an error, when nothing started within 3 s, or when there is no engine */
   function synthSpeak(text, rate, done) {
     var ss = synth();
     if (!ss) { if (done) done(false); return; }
-    var finished = false;
-    function fin(v) { if (!finished) { finished = true; if (done) done(v); } }
+    var finished = false, started = false;
+    function fin(v) { if (!finished) { finished = true; if (done) done(v && started); } }
     var busy = false;
     try { busy = !!(ss.speaking || ss.pending); ss.cancel(); } catch (e) { /* ignore */ }
     try { if (ss.paused) ss.resume(); } catch (e) { /* ignore */ }
@@ -176,11 +177,15 @@
         if (!ok) { fin(false); return; }
         next();
       }
+      var mine = false;
+      u.onstart = function () { started = true; mine = true; };
       u.onend = function () { after(true); };
       u.onerror = function () { after(false); };
       try { ss.speak(u); startKeepAlive(ss); } catch (e) { after(false); return; }
-      // some engines never fire onend: move on after a generous estimate
-      setTimeout(function () { after(true); }, 600 + u.text.length * 160 / r);
+      // nothing started within 3 s: this engine is silent here (no voices, blocked before a tap, ...)
+      setTimeout(function () { if (!mine && !gone) { try { ss.cancel(); } catch (e) { /* ignore */ } after(false); } }, 3000);
+      // some engines never fire onend: move on after a generous estimate (only once it really started)
+      setTimeout(function () { if (mine) after(true); }, 3000 + u.text.length * 160 / r);
     }
     if (busy) setTimeout(next, 60); else next();      // Android drops a speak() right after cancel()
   }
@@ -207,7 +212,152 @@
     } catch (e) { /* ignore */ }
   }
 
-  /* v5: Speech.say(text, {rate, force}) -> Promise (resolves when done or failed; never rejects).
+  /* ------------------------------------------------------------ GM part D: speech that is really heard
+   * The Claude voice can fail in two shapes: tts.speak() REJECTS (busy, refused, rate-limited, ...), or it RESOLVES
+   * although nothing was heard (a made-up word skipped, the utterance replaced / cancelled by another speak()). So an
+   * utterance only counts as spoken when the capability's state events show "speaking" for it and then "idle" with
+   * reason "completed" after a plausible time (>= ~150 ms for short text). Without onState (older versions) the
+   * promise timing alone decides. Not heard -> the browser voice -> letter by letter -> (app) letters flashed on screen.
+   * A "viewer_stopped" idle is respected: the person stopped it, nothing is re-spoken. */
+  var gen = 0;              // bumped by cancel(): queued / running read-backs step aside
+  var holdUntil = 0;        // while a read-back plays, ordinary button words are dropped (they would replace it)
+  var watch = { hooked: false, has: false, cur: null };
+  var ttsHung = false;      // the Claude voice once never started within 4 s: skip it for the letters
+  var arrOK = null;         // speak([{text}, ...]) accepted? null = not tried yet
+  function nowMs() { return (window.performance && performance.now) ? performance.now() : Date.now(); }
+  function hookState() {
+    if (watch.hooked || !tts) return;
+    watch.hooked = true;
+    try {
+      if (typeof tts.onState !== 'function') return;
+      tts.onState(function (ev) {
+        try {
+          var tr = watch.cur, st = ev && ev.state, why = ev && ev.reason;
+          if (!tr || tr.done) return;
+          if (st === 'speaking') { if (!tr.saw) { tr.saw = true; tr.startT = nowMs(); } return; }
+          if (st === 'idle' || st === 'stopped' || st === 'ended') {
+            if (!tr.saw) return;   // the idle of an EARLIER utterance (e.g. it was replaced by ours): not about ours
+            tr.reason = String(why || 'completed'); tr.endT = nowMs();
+            if (tr.onIdle) tr.onIdle();
+          }
+        } catch (e) { /* ignore */ }
+      });
+      watch.has = true;
+    } catch (e) { watch.has = false; }
+  }
+  function minMsFor(text) { return Math.min(600, Math.max(150, String(text).length * 30)); }
+  /** one try with the Claude voice -> 'ok' | 'fail' | 'stopped' | 'blocked' | 'reject' */
+  function ttsAttempt(payload, rate, minMs) {
+    return new Promise(function (res) {
+      if (!tts || ttsBlocked) { res('fail'); return; }
+      hookState();
+      var tr = { saw: false, t0: nowMs(), startT: 0, endT: 0, reason: null, done: false, onIdle: null }, resolved = false, settled = false;
+      watch.cur = tr;
+      function fin(v) {
+        if (settled) return; settled = true; tr.done = true;
+        clearTimeout(to1); clearTimeout(to2);
+        if (watch.cur === tr) watch.cur = null;
+        res(v);
+      }
+      function decide() {
+        if (tr.reason === 'viewer_stopped') { fin('stopped'); return; }
+        if (watch.has) {
+          if (tr.saw && tr.reason === 'completed' && tr.endT - tr.startT >= minMs) fin('ok'); else fin('fail');
+        } else fin(nowMs() - tr.t0 >= minMs ? 'ok' : 'fail');
+      }
+      tr.onIdle = function () { if (resolved || tr.reason !== 'completed') decide(); };   // completed: wait for the promise
+      // nothing started within 4 s (state events) / no answer at all in 4 s + the time the text needs (no events)
+      var to1 = setTimeout(function () { if (!settled && watch.has && !tr.saw) { ttsHung = true; fin('fail'); } }, 4000);
+      var to2 = setTimeout(function () { if (!settled) { if (!tr.saw) ttsHung = true; if (tr.saw) decide(); else fin('fail'); } }, 4000 + (Array.isArray(payload) ? payload.length : String(payload).length) * 350);
+      var p;
+      try { p = tts.speak(payload, { rate: Math.max(0.7, rate) }); } catch (e) { p = Promise.reject(e); }
+      Promise.resolve(p).then(function () {
+        resolved = true;
+        if (!watch.has) { decide(); return; }
+        if (tr.reason) { decide(); return; }
+        // the state events can land just after the promise: give them a moment
+        setTimeout(function () { if (!settled) decide(); }, tr.saw ? 400 : 250);
+      }, function (err) {
+        if (isNotGranted(err)) { ttsBlocked = true; tts = null; fin('blocked'); return; }
+        fin('reject');
+      });
+    });
+  }
+  /** one try with the browser voice -> 'ok' | 'fail' (needs a voice, a start and an end) */
+  function synthAttempt(text, rate) {
+    return new Promise(function (res) {
+      var ss = synth();
+      if (!ss) { res('fail'); return; }
+      var n = 0;
+      try { n = (ss.getVoices() || []).length; } catch (e) { n = 0; }
+      if (!n) { res('fail'); return; }   // no voices at all: nothing can be heard
+      synthSpeak(text, rate, function (okv) { res(okv ? 'ok' : 'fail'); });
+    });
+  }
+  /** Claude voice, then the browser voice -> 'ok' | 'stopped' | 'fail' | 'gone' (a newer cancel / read-back) */
+  function speakAny(text, rate, my, letters) {
+    askTts();
+    var minMs = minMsFor(letters ? letters.join('') : text);
+    var viaTts = function () {
+      if (!tts || ttsBlocked || (letters && ttsHung)) return Promise.resolve('fail');
+      if (!letters) return ttsAttempt(text, rate, minMs);
+      // letters: one line each where speak([{text}, ...]) is accepted, else one comma-separated string
+      var tryArr = arrOK !== false ? ttsAttempt(letters.map(function (l) { return { text: l }; }), rate, minMs) : Promise.resolve('reject');
+      return tryArr.then(function (r) {
+        if (r === 'ok') arrOK = true;
+        if (r === 'ok' || r === 'stopped' || r === 'blocked') return r;
+        if (r === 'fail' && arrOK === true) return r;   // lines worked before: this time the voice itself failed
+        arrOK = false;                                  // refused, or accepted but nothing heard: one comma-separated string
+        if (!tts || ttsBlocked) return 'fail';
+        if (my !== gen) return 'gone';
+        return ttsAttempt(letters.join(', '), rate, minMs);
+      });
+    };
+    return viaTts().then(function (r) {
+      if (r === 'ok' || r === 'stopped' || r === 'gone') return r;
+      if (my !== gen) return 'gone';
+      return synthAttempt(letters ? letters.join(', ') : text, rate);
+    });
+  }
+  /** stop whatever is speaking or queued (the next read-back starts from silence) */
+  function cancel() {
+    gen++;
+    holdUntil = 0;   // a read-back that is cut short no longer holds the button words back
+    try { var ss = synth(); if (ss) ss.cancel(); } catch (e) { /* ignore */ }
+    try { if (tts && typeof tts.stop === 'function') { var p = tts.stop(); if (p && p.catch) p.catch(function () {}); } } catch (e) { /* ignore */ }
+    return gen;
+  }
+  /** pronounceable as a word? (1-2 letters, no vowel, or a letter three times in a row: spell it) */
+  function spellIt(t) { return t.length <= 2 || !/[aeiouy]/.test(t) || /(.)\1\1/.test(t); }
+  /** GM part D: read back exactly what he typed (never anything else). Forced (ear toggle ignored).
+   *  -> Promise<{how: 'word' | 'letters' | 'stopped' | 'none' | 'gone'}>; 'none' = nothing could speak: the app flashes
+   *  the letters on screen. */
+  function readBack(text, o) {
+    o = o || {};
+    var t = String(text == null ? '' : text).toLowerCase().replace(/[^a-z]/g, '').slice(0, 20);
+    var my = cancel();
+    if (!t) return Promise.resolve({ how: 'none' });
+    holdUntil = Infinity;   // (reset by the next cancel() or when this read-back ends)
+    var rate = typeof o.rate === 'number' ? o.rate : 0.9, letters = t.split('');
+    var start = (o.delay > 0) ? new Promise(function (r) { setTimeout(r, o.delay); }) : Promise.resolve();
+    var p = start.then(function () {
+      if (my !== gen) return 'gone';
+      return spellIt(t) ? 'fail' : speakAny(t, rate, my, null);
+    }).then(function (r) {
+      if (r === 'ok') return { how: 'word' };
+      if (r === 'stopped' || r === 'gone') return { how: r };
+      if (my !== gen) return { how: 'gone' };
+      return speakAny(t, rate * 0.9, my, letters).then(function (r2) {
+        return { how: r2 === 'ok' ? 'letters' : (r2 === 'stopped' || r2 === 'gone') ? r2 : 'none' };
+      });
+    }).catch(function () { return { how: 'none' }; });
+    p.then(function () { if (my === gen) holdUntil = nowMs() + 250; });
+    return p;
+  }
+
+  /* v5: Speech.say(text, {rate, force}) -> Promise (never rejects). GM: resolves true only when audio really started
+   * and ended (Claude voice: state events / timing; browser voice: onstart + onend); a Claude voice that refuses or
+   * stays silent falls back to the browser voice for that utterance.
    * force: speak even when the ear toggle is off (spelling words must be heard). */
   function sayP(text, o) {
     o = o || {};
@@ -216,19 +366,8 @@
         if (text == null || !String(text).trim()) { resolve(false); return; }
         if (!enabled && !o.force) { resolve(false); return; }
         text = String(text).trim();
-        var rate = typeof o.rate === 'number' ? o.rate : 0.9;
-        askTts();
-        if (tts && !ttsBlocked) {
-          var p;
-          try { p = tts.speak(text, { rate: Math.max(0.7, rate) }); } catch (e) { p = Promise.reject(e); }
-          Promise.resolve(p).then(function () { resolve(true); }, function (err) {
-            if (isNotGranted(err)) { ttsBlocked = true; tts = null; }
-            resolve(false);
-          });
-          return;
-        }
-        if (!synth()) { resolve(false); return; }
-        synthSpeak(text, rate, resolve);
+        var rate = typeof o.rate === 'number' ? o.rate : 0.9, my = gen;
+        speakAny(text, rate, my, null).then(function (r) { resolve(r === 'ok'); }, function () { resolve(false); });
       } catch (e) { resolve(false); }
     });
   }
@@ -244,6 +383,7 @@
     if (o && typeof o === 'object') return sayP(text, o);
     try {
       if (!enabled) return;
+      if (nowMs() < holdUntil) return;   // GM: a read-back is playing; a button word would replace it
       if (text == null) return;
       text = String(text).trim();
       if (!text) return;
@@ -385,6 +525,8 @@
 
   window.Speech = {
     say: say, setEnabled: setEnabled, isEnabled: function () { return enabled; }, available: available, sayP: sayP,
+    // GM part D: the wrong-spelling read-back (never silent) + stopping speech that is queued or playing
+    readBack: readBack, cancel: cancel, busy: function () { return nowMs() < holdUntil; },
     // website voice choice
     voices: function () { return englishVoices().map(function (v) { return { name: v.name, lang: v.lang }; }); },
     voice: function () { var v = chosen || pickVoice(); return v ? { name: v.name, lang: v.lang, auto: !pref.name, speed: pref.speed } : null; },
