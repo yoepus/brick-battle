@@ -12,7 +12,7 @@
 (function () {
   'use strict';
   var TILT = 0.6, ZK = 0.8, INK = '#1d1b2c';
-  var TEAM = { blue: '#4a8cff', red: '#ff5a5f', none: '#e9e4d4' };
+  var TEAM = { blue: '#4a8cff', red: '#ff5a5f', green: '#2fb457', none: '#e9e4d4' };
 
   function nrm(x, y, z) { var l = Math.sqrt(x * x + y * y + z * z) || 1; return [x / l, y / l, z / l]; }
   var LIGHT = nrm(-0.45, 0.3, 0.84);   // sun: high, from the west, a little toward the camera
