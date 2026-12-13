@@ -36,7 +36,7 @@ browser-to-browser; the server only introduces the browsers to each other with a
    | `SESSION_SECRET` | 64 random hex characters: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` |
    | `ADMIN_USER` | your admin name, e.g. `dad` (default `admin`) |
    | `ADMIN_PASSWORD` | 10+ characters, only for you |
-   | `INVITE_CODES` | comma list of codes the kids type to register, e.g. `zed-and-friends,cousins-2027` (4-64 of `A-Z a-z 0-9 _ -`) |
+   | `INVITE_CODES` | optional. Invite codes are normally made in `/admin`. A comma list here adds fixed codes as well (4-64 of `A-Z a-z 0-9 _ -`) |
    | database | nothing to add: the Neon integration already provides it. The code reads the first one that is set of **`DATABASE_URL`**, **`POSTGRES_URL`**, **`DATABASE_URL_UNPOOLED`**, **`POSTGRES_URL_NON_POOLING`**. If you gave the integration a custom prefix (e.g. `STORAGE_DATABASE_URL`), add `DATABASE_URL` with the same value. |
 
    Optional: `ALLOW_UPLOADS=false` (no part photos for signed-in players), `MAX_PARTS_PER_USER` (300),
@@ -47,7 +47,7 @@ browser-to-browser; the server only introduces the browsers to each other with a
 4. **Before the variables are set** the site still works: the game and guest play (saved on the device).
    - no database URL → no sign-in screen at all, no online play.
    - no `SESSION_SECRET` → no accounts (sign-in hidden); online play with guest names works.
-   - no `ADMIN_PASSWORD` or no `INVITE_CODES` → the sign-in screen is shown, existing players can sign in,
+   - no `ADMIN_PASSWORD` → the sign-in screen is shown, existing players can sign in,
      but "new" shows a lock and "soon". `/admin` needs `SESSION_SECRET` + `ADMIN_PASSWORD`.
    Nothing ever falls back to a built-in secret.
 5. **Check it works:** open `https://<your-site>/api/health`. Expect

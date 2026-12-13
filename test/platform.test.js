@@ -73,20 +73,30 @@ test('first-run safety: no ADMIN_PASSWORD -> registration closed + admin off; si
   }
 });
 
-test('first-run safety: no INVITE_CODES -> registration closed, admin on', async (t) => {
+test('no INVITE_CODES: registration open, but only with a code made in /admin', async (t) => {
   const srv = await startServer({ INVITE_CODES: null });
   t.after(() => srv.stop());
   const c = srv.client();
-  assert.equal((await c.get('/api/me')).json.registration, false);
-  assert.equal((await c.post('/api/register', { name: 'zed', password: 'secret1', code: 'good-code' })).json.error, 'closed');
-  assert.equal((await c.post('/api/admin/login', { name: 'boss', password: 'admin-password-123' })).status, 200);
+  assert.equal((await c.get('/api/me')).json.registration, true);
+  // no codes exist yet: nobody can register
+  assert.equal((await c.post('/api/register', { name: 'zed', password: 'secret1', code: 'good-code' })).json.error, 'bad_code');
+  assert.equal((await c.post('/api/register', { name: 'zed', password: 'secret1', code: '' })).json.error, 'bad_code');
+  const a = srv.client();
+  assert.equal((await a.post('/api/admin/login', { name: 'boss', password: 'admin-password-123' })).status, 200);
+  const made = await a.post('/api/admin/invites', {});
+  assert.equal(made.status, 201);
+  assert.match(made.json.code, /^[A-Za-z0-9_-]{8}$/);
+  assert.equal((await c.post('/api/register', { name: 'zed', password: 'secret1', code: made.json.code })).status, 201);
+  // revoked in /admin -> stops working for new accounts
+  assert.equal((await a.del('/api/admin/invites/' + made.json.code)).status, 200);
+  assert.equal((await srv.client().post('/api/register', { name: 'ocean', password: 'secret1', code: made.json.code })).json.error, 'bad_code');
 });
 
 test('config never falls back to default secrets', () => {
   const cfg = loadConfig({});
   assert.equal(cfg.sessionSecret, ''); assert.equal(cfg.adminPassword, '');
   assert.equal(cfg.accounts, false); assert.equal(cfg.admin, false); assert.equal(cfg.registration, false); assert.equal(cfg.db, false);
-  assert.ok(cfg.warnings.length >= 4);
+  assert.ok(cfg.warnings.length >= 3);
   // database variable names, in order
   assert.equal(loadConfig({ POSTGRES_URL: 'postgres://b', DATABASE_URL_UNPOOLED: 'postgres://c' }).dbVar, 'POSTGRES_URL');
   assert.equal(loadConfig({ DATABASE_URL: 'postgres://a', POSTGRES_URL: 'postgres://b' }).dbVar, 'DATABASE_URL');

@@ -5,7 +5,8 @@
  *                                  and guest play still work (static files need no function).
  *  - SESSION_SECRET missing/short -> accounts:false (no sign-in, no register, no admin).
  *  - ADMIN_PASSWORD missing/short -> admin:false and registration:false.
- *  - INVITE_CODES missing        -> registration:false (the sign-in screen shows a lock + "soon").
+ *  - INVITE_CODES is optional: codes are normally made in /admin and kept in the database.
+ *    Registration is open whenever /admin is on; a new account still needs a valid code.
  * Online rooms only need the database (room tokens are random and stored as SHA-256 hashes). */
 
 function int(v, d, min, max) {
@@ -63,7 +64,6 @@ export function loadConfig(env = process.env) {
     if (!/^[A-Za-z0-9_-]{4,64}$/.test(c)) warnings.push('INVITE_CODES entry ignored (4-64 chars of A-Z a-z 0-9 _ -): ' + c.slice(0, 3) + '...');
   }
   inviteCodes = inviteCodes.filter((c) => /^[A-Za-z0-9_-]{4,64}$/.test(c));
-  if (!inviteCodes.length) warnings.push('INVITE_CODES not set: registration is closed.');
   const db = !!dbUrl;
   if (!db) warnings.push('No database URL (' + DB_URL_VARS.join(' / ') + '): accounts and online play are OFF.');
 
@@ -79,7 +79,7 @@ export function loadConfig(env = process.env) {
     inviteCodes,
     accounts,
     admin: accounts && adminOk,
-    registration: accounts && adminOk && inviteCodes.length > 0,
+    registration: accounts && adminOk,
     online: db,
     allowUploads: bool(env.ALLOW_UPLOADS, true),
     maxPartsPerUser: int(env.MAX_PARTS_PER_USER, 300, 0, 100000),
