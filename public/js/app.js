@@ -5197,7 +5197,7 @@
     CARRY_K: 0.85, TOUCH: 80, RETURN_T: 20, WIN: 3, MID_R: 220, BASE_R: 190, BASE_R_BIG: 240,
     RESP_FIG: 10, RESP_VEH: 25, SHIELD_T: 5, SHIELD_K: 0.5, OT_MIDDLE: 60,
     // v10 flags: nobody comes back. Inside your own base circle soldiers mend (full in ~8 s) and vehicles are repaired (~16 s)
-    HEAL_FIG: 0.125, HEAL_VEH: 0.0625,
+    HEAL_FIG: 0.125, HEAL_VEH: 0.0625, MEND_AT: 0.4, MEND_REACH: 20,
     CLOCKS: { flags: [5, 8, 12], middle: [3, 5, 8] }, CLOCK_DEF: { flags: 8, middle: 5 }
   };
   var GAME_MODES = ['battle', 'flags', 'middle'];
@@ -5281,7 +5281,7 @@
       if (!t) { var bd = 1e9; Object.keys(sp.bases).forEach(function (k) { var d = H.d(u, sp.bases[k]); if (d < bd) { bd = d; t = k; } }); }
       u.baseTeam = t;
     });
-    G.units.forEach(function (u) { u.flagC = null; u.spawnT = null; u.objRole = null; });
+    G.units.forEach(function (u) { u.flagC = null; u.spawnT = null; u.objRole = null; u.mend = false; u.mendPost = null; });
     function setDirty() { O.dirty = true; }
     var CUE_WORD = { taken: 'flag taken', back: 'flag back', point: 'point', minute: 'one minute', next: 'next point wins', drop: '' };
     /** sound + one short spoken cue (host / single player: also sent to the guests) */
@@ -5499,6 +5499,21 @@
       if (O.mode === 'flags') {
         var mine = O.flags[t];
         if (u.flagC) { u.attack = inRangeOf(u, en) ? en : null; u.target = { x: b.x, y: b.y }; return true; }   // run home
+        // v10: badly hurt and close enough to make it home: fall back into the base circle to mend, then go again.
+        // "Close enough" = the walk takes no longer than 20 s x his health share (30% health: 6 s away at most).
+        // Too far, or "next point wins": he fights on.
+        var hpK = u.hp / u.maxHp;
+        if (u.mend && (hpK >= 0.9 || O.ot)) u.mend = false;
+        else if (!u.mend && hpK < OBJ.MEND_AT && !O.ot) {
+          var dHome = Math.max(0, H.d(u, b) - b.r * 0.7);
+          if (dHome / Math.max(40, u.speed || 100) <= hpK * OBJ.MEND_REACH) u.mend = true;
+        }
+        if (u.mend) {
+          u.attack = inRangeOf(u, en) ? en : null;
+          if (!u.mendPost || Math.hypot(u.mendPost.x - b.x, u.mendPost.y - b.y) > b.r * 0.6) u.mendPost = near(b, b.r * 0.45);
+          u.target = Math.hypot(u.mendPost.x - u.data.x, u.mendPost.y - u.data.y) > 60 ? u.mendPost : null;
+          return true;
+        }
         if (r === 'def' || !O.teams.some(function (k) { return k !== t && !G.allied(k, t) && O.flags[k].st !== 'carried'; })) {
           if (mine && mine.st === 'carried' && mine.by && !mine.by.dead) { u.attack = mine.by; u.target = { x: mine.by.data.x, y: mine.by.data.y }; return true; }   // chase the thief
           if (mine && mine.st === 'dropped' && Math.hypot(mine.x - u.data.x, mine.y - u.data.y) < 800) { u.attack = inRangeOf(u, en) ? en : null; u.target = { x: mine.x, y: mine.y }; return true; }
@@ -6552,8 +6567,20 @@
       G.order(w.x, w.y);
       return true;
     }
+    /** v10 boarding: the selected people who could get into vehicle v right now */
+    function boardersFor(v) {
+      if (!v || v.kind !== 'vehicle' || G.selected.indexOf(v) >= 0) return [];
+      return G.selected.filter(function (q) { return q.kind === 'figure' && G.groupable(q) && G.canBoard(q, v); });
+    }
+    /** a vehicle the selected people can get into, at or just beside the pointer (a near miss still counts) */
+    function boardTargetAt(p, pad) {
+      if (!G.selected.length) return null;
+      var v = G.unitAt(p.x, p.y, pad);
+      return v && boardersFor(v).length ? v : null;
+    }
     function clickAt(p, e, touch) {
       var u = G.unitAt(p.x, p.y, touch ? 12 : 2);
+      if (!u && !armed) u = boardTargetAt(p, touch ? 22 : 14);   // just beside a vehicle with people selected = get in
       if (armed && !u) { var w = G.screenToWorld(p.x, p.y); placeAt(armed, w.x, w.y); return; }
       if (u) {
         if (e.shiftKey || e.ctrlKey || e.metaKey) { G.toggle(u); return; }   // Shift / Ctrl + click: add to the group or take out
@@ -6644,6 +6671,9 @@
         var dist = Math.hypot(p.x - gesture.x0, p.y - gesture.y0);
         if (dist < (gesture.touch ? 12 : 6)) return;
         if (gesture.timer) clearTimeout(gesture.timer);
+        // v10: pressing on a vehicle with people selected means "get in", also when the hand moves a little
+        // before letting go (it used to turn into a drag of the vehicle and the people were dropped)
+        if (gesture.on && gesture.btn !== 2 && boardersFor(gesture.on).length) { gesture.kind = 'board'; gesture.v = gesture.on; return; }
         if (gesture.on && startDrag(gesture, p)) return;
         if (gesture.touch) { gesture.kind = 'pan'; gesture.x = p.x; gesture.y = p.y; panBy(p.x - gesture.x0, p.y - gesture.y0); return; }
         if (gesture.btn === 0) { gesture.kind = 'box'; G.box = { x0: gesture.x0, y0: gesture.y0, x1: p.x, y1: p.y }; return; }
@@ -6662,6 +6692,12 @@
       gesture = null;
       if (gst.timer) clearTimeout(gst.timer);
       if (gst.kind === 'drag') { endDrag(e.type === 'pointerup' ? p : null); return; }
+      if (gst.kind === 'board') {   // released on (or right beside) that vehicle, or after only a small slip: they get in
+        if (e.type !== 'pointerup') return;
+        var slip = Math.hypot(p.x - gst.x0, p.y - gst.y0), ppl2 = boardersFor(gst.v);
+        if (ppl2.length && (slip < 48 || G.unitAt(p.x, p.y, 16) === gst.v)) G.enter(ppl2, gst.v);
+        return;
+      }
       if (e.type !== 'pointerup') { G.box = null; return; }
       if (gst.kind === 'box') {
         var list = G.unitsInBox(G.box.x0, G.box.y0, G.box.x1, G.box.y1).filter(G.groupable);   // v6: a box REPLACES the selection (Shift adds); only your own units in fights
