@@ -40,6 +40,15 @@ export function loadConfig(env = process.env) {
   const warnings = [];
   let dbVar = null, dbUrl = '';
   for (const k of DB_URL_VARS) { if (env[k]) { dbVar = k; dbUrl = String(env[k]).trim(); break; } }
+  if (!dbUrl) {
+    // Vercel storage integrations can add a custom prefix (e.g. STORAGE_DATABASE_URL). Accept any
+    // variable whose name ENDS in one of the known names and whose value is a Postgres URL.
+    const keys = Object.keys(env).sort();
+    for (const suffix of DB_URL_VARS) {
+      const k = keys.find((n) => n.endsWith('_' + suffix) && /^postgres(ql)?:\/\//i.test(String(env[n] || '').trim()));
+      if (k) { dbVar = k; dbUrl = String(env[k]).trim(); break; }
+    }
+  }
   const secret = env.SESSION_SECRET || '';
   const secretOk = secret.length >= 32;
   if (!secret) warnings.push('SESSION_SECRET not set: accounts are OFF (guest play only).');

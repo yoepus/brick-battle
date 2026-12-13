@@ -265,6 +265,9 @@ export function createHandler(env = process.env, opts = {}) {
     if (p === '/api/health' && m === 'GET') {
       const out = { ok: true, db: cfg.db ? 'ok' : 'missing', schema: 0, accounts: cfg.accounts, registration: cfg.registration,
         admin: cfg.admin, online: cfg.online, uploads: cfg.accounts && cfg.allowUploads };
+      // Names only (never values), to make a missing or mis-named database setting easy to spot.
+      if (cfg.dbVar) out.dbVar = cfg.dbVar;
+      else out.dbHint = Object.keys(process.env).filter((n) => /(DATABASE|POSTGRES|PG|NEON)/i.test(n)).sort().slice(0, 30);
       if (cfg.db) {
         try { await ready(); out.schema = schemaVersion; out.driver = db.driver; } catch (e) {
           console.error('[db]', e && e.message); out.ok = false; out.db = 'error';
