@@ -242,8 +242,13 @@ export function createHandler(env = process.env, opts = {}) {
         await putDoc(userId, kind, d.id, d); out[kind]++;
       }
     }
-    if (isObj(b.settings) && !validateDoc('settings', b.settings) && !(await docExists(userId, 'settings', 'main'))) {
-      await putDoc(userId, 'settings', 'main', b.settings); out.settings = true;
+    // Settings carry the game progress (stars, coins, finished missions). They are taken from the
+    // file when the account has none yet, or when the file holds MORE stars than the account
+    // (moving a player in from another device); progress is never replaced by less.
+    if (isObj(b.settings) && !validateDoc('settings', b.settings)) {
+      const stars = (o) => { const n = Number(o && o.progress && o.progress.stars); return Number.isFinite(n) ? n : 0; };
+      const cur = await getDoc(userId, 'settings', 'main');
+      if (!cur || stars(b.settings) > stars(cur)) { await putDoc(userId, 'settings', 'main', b.settings); out.settings = true; }
     }
     return out;
   }
