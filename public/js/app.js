@@ -5196,6 +5196,8 @@
   var OBJ = {
     CARRY_K: 0.85, TOUCH: 80, RETURN_T: 20, WIN: 3, MID_R: 220, BASE_R: 190, BASE_R_BIG: 240,
     RESP_FIG: 10, RESP_VEH: 25, SHIELD_T: 5, SHIELD_K: 0.5, OT_MIDDLE: 60,
+    // v10 flags: nobody comes back. Inside your own base circle soldiers mend (full in ~8 s) and vehicles are repaired (~16 s)
+    HEAL_FIG: 0.125, HEAL_VEH: 0.0625,
     CLOCKS: { flags: [5, 8, 12], middle: [3, 5, 8] }, CLOCK_DEF: { flags: 8, middle: 5 }
   };
   var GAME_MODES = ['battle', 'flags', 'middle'];
@@ -5379,6 +5381,7 @@
       var t = u.kind === 'vehicle' ? (u.baseTeam || (isTeam(u.homeTeam) ? u.homeTeam : null) || (isTeam(u.team) ? u.team : null)) : u.team;
       if (!t || !sp.bases[t] || u.blockade || u.locked) return;
       if (u.kind === 'vehicle') u.baseTeam = t;
+      if (O.mode === 'flags') return;   // v10: capture the flag has no respawn (heal at your base instead)
       if (O.resp.some(function (e) { return e.u === u; })) return;
       O.resp.push({ u: u, team: t, t: u.kind === 'vehicle' ? OBJ.RESP_VEH : OBJ.RESP_FIG });
       setDirty();
@@ -5411,6 +5414,38 @@
       I.sfx('clunk');
       I.ev({ k: 'resp', u: u });
     }
+    /* ---- v10 flags: mend / repair inside your own base circle; a side with nobody left is out ---- */
+    function healStep(dt) {
+      O.healT = (O.healT || 0) + dt;
+      var puff = O.healT >= 0.9; if (puff) O.healT = 0;
+      G.units.forEach(function (u) {
+        if (!G.alive(u) || u.blockade || !(u.hp < u.maxHp)) return;
+        var t, at = u;
+        if (u.kind === 'vehicle') { t = u.riders && u.riders.length ? u.riders[0].team : null; }   // an empty vehicle belongs to nobody
+        else { t = u.team; if (u.inVeh) at = u.inVeh; }
+        if (!t || !sp.bases[t] || !inBase(at, t)) return;
+        u.hp = Math.min(u.maxHp, u.hp + u.maxHp * (u.kind === 'vehicle' ? OBJ.HEAL_VEH : OBJ.HEAL_FIG) * dt);
+        if (puff && !u.inVeh) I.spawn('ring', u.data.x, u.data.y, 18, 0, 0, 0, 0.5, 34, '#4ade80');
+      });
+    }
+    O.healing = function (u) {
+      if (O.mode !== 'flags' || !G.alive(u) || !(u.hp < u.maxHp)) return false;
+      var t = u.kind === 'vehicle' ? (u.riders && u.riders.length ? u.riders[0].team : null) : u.team;
+      return !!t && !!sp.bases[t] && inBase(u.inVeh || u, t);
+    };
+    function sidesLeft() {
+      var left = [];
+      G.units.forEach(function (u) {
+        if (u.kind === 'vehicle' || !G.alive(u) || !isTeam(u.team) || O.teams.indexOf(u.team) < 0) return;
+        if (!left.some(function (t) { return G.allied(t, u.team); })) left.push(u.team);
+      });
+      return left;
+    }
+    function lastStandingStep() {
+      var left = sidesLeft();
+      if (left.length === 1) win(left[0]);
+      else if (!left.length && O.teams.length) { var best = O.teams[0]; O.teams.forEach(function (t) { if (O.score[t] > O.score[best]) best = t; }); win(best); }
+    }
     O.respawnNow = function () { O.resp.forEach(function (e) { e.t = 0; }); respawnStep(0); };
     O.dmgK = function (u) {
       if (u.spawnT == null || G.time - u.spawnT >= OBJ.SHIELD_T) return 1;
@@ -5421,7 +5456,7 @@
     O.step = function (dt) {
       if (O.over || G.over || role === 'guest' || O.destroyed) return;
       respawnStep(dt);
-      if (O.mode === 'flags') { flagsStep(dt); if (role !== 'guest') wavesStep(); } else middleStep(dt);
+      if (O.mode === 'flags') { flagsStep(dt); if (!O.over) { healStep(dt); lastStandingStep(); } if (!O.over && role !== 'guest') wavesStep(); } else middleStep(dt);
       if (!O.over) clockStep(dt);
     };
     /* ---- computer players ---- */
