@@ -207,6 +207,7 @@
   var srv = null;              // server mode: { user: {id, name}, uploads: bool }
   var site = null;             // on our own website but signed out: 'signin' | 'guest'
   var siteUploads = true;
+  var siteRegistration = true;
 
   function ready() { return init(); }
 
@@ -243,7 +244,9 @@
         return null;
       });
       // only on our own website; elsewhere the chain is exactly as before
-      return (!hasClaude() && onOwnServer()) ? Promise.all([lp, probeServer()]) : lp;
+      if (!hasClaude() && onOwnServer()) return Promise.all([lp, probeServer()]);
+      setBbApi(false, null);
+      return lp;
     })().then(function () {
       reportedMode = mode;
       return { mode: mode };
@@ -415,10 +418,27 @@
     return p.then(function (v) { clearTimeout(t); return v; }, function (e) { clearTimeout(t); throw e; });
   }
 
+  // window.BB_API for the multiplayer code: { online, me, ready }. Set from the same /api/me answer.
+  // Without the bb-server tag (Claude artifact, plain static copy) it stays { online:false, me:null }
+  // and nothing is ever requested. `ready` resolves once the answer is in (at once when there is none).
+  var bbApiDone = null;
+  var bbApiReady = new Promise(function (r) { bbApiDone = r; });
+  function setBbApi(online, me) {
+    var o = { online: !!online, me: me ? { id: String(me.id), name: String(me.name) } : null, ready: bbApiReady };
+    try { window.BB_API = o; } catch (e) { /* ignore */ }
+    if (bbApiDone) { var d = bbApiDone; bbApiDone = null; d(o); }
+    try { window.dispatchEvent(new CustomEvent('bb-api', { detail: o })); } catch (e) { /* ignore */ }
+  }
+  try { window.BB_API = { online: false, me: null, ready: bbApiReady }; } catch (e) { /* ignore */ }
+
   function probeServer() {
     return api('GET', '/api/me', undefined, PROBE_TIMEOUT).then(function (j) {
-      if (!j || typeof j !== 'object' || !('user' in j)) return;
+      if (!j || typeof j !== 'object' || !('user' in j)) { setBbApi(false, null); return; }
+      // Vercel back end: accounts:false (no database or no SESSION_SECRET yet) -> plain guest /
+      // local play with no sign-in screen at all, exactly like a static copy.
+      if (j.accounts === false) { setBbApi(j.online === true, null); return; }
       siteUploads = j.uploads !== false;
+      siteRegistration = j.registration !== false;
       if (j.user && j.user.id && j.user.name) {
         srv = { user: { id: String(j.user.id), name: String(j.user.name) }, uploads: siteUploads };
         mode = 'server';
@@ -426,7 +446,8 @@
       } else {
         site = guestChosen() ? 'guest' : 'signin';
       }
-    }, function () { /* not our server after all: stay local, exactly as before */ });
+      setBbApi(j.online === true, srv ? srv.user : null);
+    }, function () { setBbApi(false, null); /* not our server after all: stay local, exactly as before */ });
   }
 
   function blobToB64(blob) {
@@ -807,7 +828,7 @@
   /** { mode: 'server'|'signin'|'guest'|'cloud'|'local', name, uploads } */
   function account() {
     if (mode === 'server' && srv) return { mode: 'server', name: srv.user.name, uploads: srv.uploads };
-    if (site && mode !== 'cloud') return { mode: site, name: '', uploads: siteUploads };
+    if (site && mode !== 'cloud') return { mode: site, name: '', uploads: siteUploads, registration: siteRegistration };
     return { mode: mode, name: '', uploads: true };
   }
   function uploadsAllowed() { return mode !== 'server' || !srv || srv.uploads !== false; }
@@ -837,9 +858,67 @@
 
   // ------------------------------------------------------------ export / import
   // Format: { format:'brickbattle-export', version:1, exportedAt, parts:[{...part, png:base64}], figures, scenes, settings }
+  // Server export/import (Vercel): a function request or response is capped at 4.5 MB, so the
+  // export comes without image bytes (each /api/img/<id> is fetched and inlined here: the file
+  // format is unchanged), and an import is sent in chunks of at most ~3 MB.
+  var CHUNK_BYTES = 3 * 1024 * 1024;
+  function fetchPng(p) {
+    return fetch('/api/img/' + encodeURIComponent(p.id) + '?v=' + encodeURIComponent(p.rev || ''), { credentials: 'same-origin' })
+      .then(function (r) { if (!r.ok) throw new Error('img ' + r.status); return r.blob(); })
+      .then(blobToB64);
+  }
+  function serverExport() {
+    return api('GET', '/api/export', undefined, 120000).catch(function (e) {
+      if (e && e.status === 413) {   // very large account: assemble from the list endpoints instead
+        return Promise.all([serverList('parts'), serverList('figures'), serverList('scenes'), api('GET', '/api/settings')]).then(function (r) {
+          return { format: 'brickbattle-export', version: 1, exportedAt: Date.now(), images: 'separate', parts: r[0], figures: r[1], scenes: r[2], settings: r[3] && r[3].settings || null };
+        });
+      }
+      throw e;
+    }).then(function (data) {
+      if (!data || data.images !== 'separate') return data;
+      var parts = Array.isArray(data.parts) ? data.parts : [];
+      var out = [];
+      var chain = Promise.resolve();
+      parts.forEach(function (p) {
+        chain = chain.then(function () {
+          if (p.png) { out.push(p); return; }
+          return fetchPng(p).then(function (b64) { var o = plain(p); o.png = b64; out.push(o); }, function () { /* missing image: skip */ });
+        });
+      });
+      return chain.then(function () { var d = plain(data); delete d.images; d.parts = out; return d; });
+    });
+  }
+  function serverImport(data) {
+    var head = { format: data.format, version: data.version };
+    var chunks = [], cur = null, curBytes = 0;
+    function start() { cur = { format: head.format, version: head.version, parts: [], figures: [], scenes: [] }; curBytes = 200; chunks.push(cur); }
+    start();
+    if (data.settings && typeof data.settings === 'object') cur.settings = data.settings;
+    ['parts', 'figures', 'scenes'].forEach(function (kind) {
+      (Array.isArray(data[kind]) ? data[kind] : []).forEach(function (item) {
+        var n = 0;
+        try { n = JSON.stringify(item).length; } catch (e) { return; }
+        if (curBytes + n > CHUNK_BYTES && curBytes > 200) start();
+        cur[kind].push(item); curBytes += n + 1;
+      });
+    });
+    var total = { ok: true, parts: 0, figures: 0, scenes: 0, settings: false, skipped: 0 };
+    var chain = Promise.resolve();
+    chunks.forEach(function (c) {
+      chain = chain.then(function () {
+        return api('POST', '/api/import', c, 120000).then(function (r) {
+          total.parts += r.parts || 0; total.figures += r.figures || 0; total.scenes += r.scenes || 0;
+          total.skipped += r.skipped || 0; total.settings = total.settings || !!r.settings;
+        });
+      });
+    });
+    return chain.then(function () { return total; });
+  }
+
   function exportData() {
     return ready().then(function () {
-      if (mode === 'server') return api('GET', '/api/export', undefined, 120000);
+      if (mode === 'server') return serverExport();
       if (mode === 'cloud') throw new Error('export: not available here');
       return Promise.all([localList('parts'), localList('figures'), localList('scenes'),
         local.get('settings', 'main').catch(function () { return null; })]).then(function (r) {
@@ -871,7 +950,7 @@
       if (!data || typeof data !== 'object' || data.format !== 'brickbattle-export' || data.version !== 1) {
         var e = new Error('import: not a Brick Battle file'); e.code = 'bad_file'; throw e;
       }
-      if (mode === 'server') return api('POST', '/api/import', data, 300000);
+      if (mode === 'server') return serverImport(data);
       if (mode === 'cloud') throw new Error('import: not available here');
       var out = { ok: true, parts: 0, figures: 0, scenes: 0, settings: false, skipped: 0 };
       var arr = function (k) { return Array.isArray(data[k]) ? data[k] : []; };

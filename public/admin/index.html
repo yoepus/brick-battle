@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Brick Battle admin</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="/admin/admin.css">
+</head>
+<body>
+<h1>Brick Battle admin</h1>
+<p id="off" class="msg" hidden>Admin is off. Set SESSION_SECRET (32+ characters) and ADMIN_PASSWORD (10+ characters) in Vercel, then redeploy.</p>
+<section id="login" hidden>
+  <form id="login-form">
+    <label>Admin name <input name="name" autocomplete="username" required></label>
+    <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+    <button type="submit">Sign in</button>
+    <span class="msg" id="login-msg"></span>
+  </form>
+</section>
+<section id="panel" hidden>
+  <p><button id="logout">Sign out</button> <span class="msg" id="msg"></span></p>
+  <h2>Users</h2>
+  <p id="storage"></p>
+  <table id="users"><thead><tr><th>name</th><th>created</th><th>last seen</th><th>parts</th><th>people</th><th></th></tr></thead><tbody></tbody></table>
+  <div id="images" hidden>
+    <h2>Images of <span id="img-user"></span> <button id="img-close">close</button></h2>
+    <div id="grid"></div>
+  </div>
+  <h2>Invite codes</h2>
+  <form id="inv-form"><input name="code" placeholder="leave empty for a random code" pattern="[A-Za-z0-9_\-]{4,64}"> <button type="submit">Create</button></form>
+  <table id="invites"><thead><tr><th>code</th><th>from</th><th>created</th><th>uses</th><th>state</th><th></th></tr></thead><tbody></tbody></table>
+  <h2>Open battle rooms</h2>
+  <table id="rooms"><thead><tr><th>code</th><th>host</th><th>mode</th><th>state</th><th>players</th><th>last seen</th><th></th></tr></thead><tbody></tbody></table>
+  <h2>Admin log (last 200)</h2>
+  <table id="log"><thead><tr><th>when</th><th>action</th><th>target</th><th>detail</th></tr></thead><tbody></tbody></table>
+</section>
+<script src="/admin/admin.js"></script>
+</body>
+</html>

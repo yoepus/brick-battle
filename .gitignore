@@ -4,3 +4,6 @@ node_modules/
 !.env.example
 .vercel/
 *.log
+.data/
+test/shots/
+__pycache__/

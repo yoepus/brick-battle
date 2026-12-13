@@ -1,0 +1,23 @@
+{
+  "name": "brick-battle",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Brick Battle: static game client + Vercel Functions back end (accounts, saved armies, battle codes) on Neon Postgres.",
+  "engines": { "node": "22.x" },
+  "scripts": {
+    "dev": "node --env-file-if-exists=.env dev/server.mjs",
+    "sync": "node dev/sync.mjs",
+    "test": "node --test --test-concurrency=1 test/*.test.js",
+    "test:neon": "BB_TEST_DRIVER=neon-mock node --test --test-concurrency=1 test/*.test.js",
+    "test:pg": "BB_TEST_DRIVER=pg node --test --test-concurrency=1 test/*.test.js",
+    "test:e2e": "python3 test/e2e.py"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^1.0.0",
+    "pg": "^8.13.0"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.3.0"
+  }
+}

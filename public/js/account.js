@@ -117,6 +117,23 @@
     form.addEventListener('submit', function (e) { e.preventDefault(); });
     form.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
 
+    // Registration closed (the site owner has not finished setting up): a lock + "soon" on "new".
+    var closedBox = h('div', 'ac-closed');
+    closedBox.setAttribute('aria-live', 'polite');
+    closedBox.appendChild(iconEl('lock', 'big'));
+    closedBox.appendChild(h('span', 'ac-closed-w', 'soon'));
+    closedBox.style.display = 'none';
+    closedBox.style.flexDirection = 'column';
+    closedBox.style.alignItems = 'center';
+    closedBox.style.justifyContent = 'center';
+    closedBox.style.gap = '8px';
+    closedBox.style.minHeight = '160px';
+    closedBox.style.fontSize = '28px';
+    closedBox.style.fontWeight = '800';
+    closedBox.addEventListener('pointerdown', function () { say('soon'); });
+    form.appendChild(closedBox);
+    var regOpen = acc().registration !== false;
+
     var panel = h('div', 'ac-panel');
     panel.appendChild(tabs);
     panel.appendChild(form);
@@ -129,8 +146,15 @@
       overlay.setAttribute('data-tab', t);
       tIn.classList.toggle('on', t === 'in'); tNew.classList.toggle('on', t === 'new');
       fCode.style.display = t === 'new' ? '' : 'none';
-      key.autocomplete = t === 'new' ? 'new-password' : 'current-password';
+      var closed = t === 'new' && !regOpen;
+      fName.style.display = closed ? 'none' : ''; fKey.style.display = closed ? 'none' : '';
+      if (closed) fCode.style.display = 'none';
+      bottom.style.display = closed ? 'none' : '';
+      closedBox.style.display = closed ? 'flex' : 'none';
+      overlay.classList.toggle('ac-reg-closed', closed);
       clearErr();
+      if (closed) { say('soon'); return; }
+      key.autocomplete = t === 'new' ? 'new-password' : 'current-password';
       setTimeout(function () { try { (name.value ? key : name).focus({ preventScroll: true }); } catch (e) { /* ignore */ } }, 0);
     }
     function clearErr() { while (errBox.firstChild) errBox.removeChild(errBox.firstChild); errBox.className = 'ac-err'; }
@@ -148,6 +172,7 @@
     var busy = false;
     function submit() {
       if (busy) return;
+      if (tab === 'new' && !regOpen) { say('soon'); return; }
       var n = name.value.trim(), k = key.value, c = code.value.trim();
       if (!n) { showErr('empty_name'); name.focus(); return; }
       if (n.length < 3) { showErr('bad_name'); name.focus(); return; }
