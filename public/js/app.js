@@ -6029,7 +6029,7 @@
         else cp.appendChild(h('span', 'kletter', content));
         return cp;
       }
-      [[['mouseL'], 'groupAdd'], [['mouseL', 'drag'], 'boxSel'], [['mouseR'], 'target'], [['move4', 'WASD'], 'person'], [[' '], 'pow'], [['H'], 'hop'], [['E'], 'getIn'], [['X'], 'getOut'], [['T'], 'team'], [['F'], 'flip'], [['P'], 'pause'], [['+', '-'], 'zoomIn']].filter(function (g) { return !(M && g[1] === 'team'); }).forEach(function (g) {
+      [[['Ctrl', 'mouseL'], 'groupAdd'], [['mouseL', 'drag'], 'boxSel'], [['mouseR'], 'target'], [['move4', 'WASD'], 'person'], [[' '], 'pow'], [['H'], 'hop'], [['E'], 'getIn'], [['X'], 'getOut'], [['T'], 'team'], [['F'], 'flip'], [['P'], 'pause'], [['+', '-'], 'zoomIn']].filter(function (g) { return !(M && g[1] === 'team'); }).forEach(function (g) {
         var grp = h('div', 'kh-group');
         g[0].forEach(function (k) {
           if (k === 'mouseL' || k === 'mouseR') { var mc = h('span', 'kmouse'); mc.appendChild(iconEl(k)); grp.appendChild(mc); }
@@ -6521,8 +6521,9 @@
       var u = G.unitAt(p.x, p.y, touch ? 12 : 2);
       if (armed && !u) { var w = G.screenToWorld(p.x, p.y); placeAt(armed, w.x, w.y); return; }
       if (u) {
-        if (e.shiftKey) { G.toggle(u); return; }
-        // v5 groups: a click / tap on a unit adds it to the group or takes it out again.
+        if (e.shiftKey || e.ctrlKey || e.metaKey) { G.toggle(u); return; }   // Shift / Ctrl + click: add to the group or take out
+        // v5 groups: a TAP on a unit adds it to the group or takes it out again.
+        // v10 mouse: a plain click selects ONLY that unit (Shift or Ctrl + click builds a group).
         // touch: tapping an enemy attacks with the whole group; tapping a vehicle gets the people in
         if (touch && G.selected.length && G.selected.indexOf(u) < 0 && G.command(u)) return;
         if (!touch && u.kind === 'vehicle') {   // v6: left click on a vehicle with people selected = they all get in (first order)
@@ -6530,6 +6531,11 @@
           if (ppl.length && G.enter(ppl, u)) return;
         }
         if (!touch && (G.mode === 'fight' || G.mission) && !G.groupable(u) && G.selected.length && G.command(u)) return;
+        if (!touch) {
+          if (G.selected.length === 1 && G.selected[0] === u) return;   // already the only one: stays selected
+          G.select([], true); G.toggle(u);
+          return;
+        }
         G.toggle(u);
         return;
       }
@@ -6539,7 +6545,7 @@
         if (!moveOrderAt(p)) { /* nothing selected: a tap on the ground does nothing */ }
         return;
       }
-      if (!e.shiftKey && G.selected.length) G.select([], true);
+      if (!e.shiftKey && !e.ctrlKey && !e.metaKey && G.selected.length) G.select([], true);
     }
     cv.addEventListener('dblclick', function (e) {   // v5: double-click = all of your units of that kind on screen
       var p = local(e), u = G.unitAt(p.x, p.y, 2);
@@ -6554,7 +6560,7 @@
       if (e.pointerType === 'mouse') {
         G.mouse.buttons = e.buttons;
         if (e.button === 1) { e.preventDefault(); gesture = { kind: 'pan', id: e.pointerId, x: p.x, y: p.y, btn: 1 }; }
-        else gesture = { kind: 'pending', id: e.pointerId, x0: p.x, y0: p.y, x: p.x, y: p.y, btn: e.button, shift: e.shiftKey, on: (e.button === 0 && !e.shiftKey && !armed) ? G.unitAt(p.x, p.y, 2) : null };
+        else gesture = { kind: 'pending', id: e.pointerId, x0: p.x, y0: p.y, x: p.x, y: p.y, btn: e.button, shift: e.shiftKey || e.ctrlKey || e.metaKey, on: (e.button === 0 && !e.shiftKey && !e.ctrlKey && !e.metaKey && !armed) ? G.unitAt(p.x, p.y, 2) : null };
         return;
       }
       // touch / pen
@@ -6625,7 +6631,7 @@
       if (gst.kind === 'box') {
         var list = G.unitsInBox(G.box.x0, G.box.y0, G.box.x1, G.box.y1).filter(G.groupable);   // v6: a box REPLACES the selection (Shift adds); only your own units in fights
         G.box = null;
-        if (gst.shift || e.shiftKey) { var add = G.selected.slice(); list.forEach(function (u) { if (add.indexOf(u) < 0) add.push(u); }); G.select(add); }
+        if (gst.shift || e.shiftKey || e.ctrlKey || e.metaKey) { var add = G.selected.slice(); list.forEach(function (u) { if (add.indexOf(u) < 0) add.push(u); }); G.select(add); }
         else G.select(list);
         return;
       }
