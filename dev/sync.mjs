@@ -1,4 +1,4 @@
-/* npm run sync: copy the game client (index.html, css/, js/, lib/) from ../brickbattle (or
+/* npm run sync: copy the game client (index.html, css/, js/, lib/, icons/, manifest.webmanifest) from ../brickbattle (or
  * CLIENT_DIR) into public/. Each of the four items is replaced wholesale (deleted files disappear);
  * public/admin/ is left alone. The copy of index.html gets <meta name="bb-server" content="1">
  * right after the claude:search meta: that tag is what tells js/store.js it is on its own website
@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const src = path.resolve(process.env.CLIENT_DIR || path.join(ROOT, '..', 'brickbattle'));
 const dst = path.join(ROOT, 'public');
-const ITEMS = ['index.html', 'css', 'js', 'lib'];
+const ITEMS = ['index.html', 'css', 'js', 'lib', 'icons', 'manifest.webmanifest'];
 export const MARKER = '<meta name="bb-server" content="1">';
 
 export function addMarker(html) {

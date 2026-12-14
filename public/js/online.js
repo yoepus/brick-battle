@@ -198,7 +198,7 @@
     var units = [];
     for (var i = 0; i < m.units.length; i++) { if (!isInt(m.units[i], 1, 65535)) return null; if (units.indexOf(m.units[i]) < 0) units.push(m.units[i]); }
     var o = { seq: m.seq, type: m.type, units: units };
-    if (m.type === 'move') { if (!isNum(m.x, -100, 6000) || !isNum(m.y, -100, 4000)) return null; o.x = m.x; o.y = m.y; }
+    if (m.type === 'move') { if (!isNum(m.x, -100, 6000) || !isNum(m.y, -100, 4000)) return null; o.x = m.x; o.y = m.y; if (m.q === 1) o.q = 1; }
     if (m.type === 'attack' || m.type === 'enter') { if (!isInt(m.target, 1, 65535)) return null; o.target = m.target; }
     if (m.type === 'attackProp') { if (!isInt(m.prop, 0, 1e6)) return null; o.prop = m.prop; }
     if (m.type === 'drive') { if (!isNum(m.dx, -1.01, 1.01) || !isNum(m.dy, -1.01, 1.01)) return null; o.dx = m.dx; o.dy = m.dy; }

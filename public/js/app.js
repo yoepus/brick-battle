@@ -134,6 +134,7 @@
     mouseR: '<rect x="5.5" y="2.5" width="13" height="19" rx="6.5"/><path d="M12 2.5v7.5M5.5 10h13"/><path d="M12 3.2V10h5.8V9A5.8 5.8 0 0 0 12 3.2z" ' + DOT + '/>',
     move4: '<path d="M12 3v18M3 12h18"/><path d="M9 5.5 12 2.5l3 3M9 18.5l3 3 3-3M5.5 9l-3 3 3 3M18.5 9l3 3-3 3"/>',
     target: '<ellipse cx="12" cy="18.5" rx="8.5" ry="3.2"/><path d="M12 18.5V3.5"/><path d="M12 4h7l-2 3 2 3h-7" ' + DOT + '/>',
+    route: '<circle cx="5" cy="18" r="2.5"/><circle cx="12" cy="8" r="2.5"/><circle cx="19.5" cy="15" r="2.5"/><path d="M6.6 16.2l3.8-6M14.2 9.6l3.6 3.6"/>',
     note: '<path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>',
     speakerOff: '<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16 9l5 6M21 9l-5 6"/>',
     swords: '<path d="M4 3.5h3.5L18 14"/><path d="M20 3.5h-3.5L6 14"/><path d="M15 17l4-4M9 17l-4-4"/><path d="M17.5 15.5l3 3-1.5 1.5-3-3M6.5 15.5l-3 3 1.5 1.5 3-3"/>',
@@ -547,6 +548,8 @@
     head.appendChild(score);
     var tools = h('div', 'home-tools');
     tools.appendChild(btn({ icon: 'gear', word: 'set', cls: 'navy small', onClick: openSettings }));
+    // v10: the walkthrough for new players (js/tutor.js)
+    tools.appendChild(btn({ icon: 'bulb', word: 'learn', cls: 'small yellow home-learn', onClick: function () { try { window.BBTutor.start(); } catch (e) { /* ignore */ } } }));
     // full screen (works on every screen once on; hidden if the browser or app refuses it)
     (function () {
       var de = document.documentElement;
@@ -2826,45 +2829,100 @@
     G.flip = function (list) { (list || G.selected).forEach(function (u) { if (gone(u)) return; u.data.facing = -u.data.facing; u.flipHold = 0.6; }); };
     G.clearUnits = function () { G.remove(G.units.slice()); };
 
-    /** Move order: spread the units into a loose formation around (x, y). */
-    G.order = function (x, y, list) {
+    /** v10: the next waypoint of a unit that reached its spot (or gave up on it), or null. */
+    function nextWp(u) {
+      var was = u.target, nxt = (was && was.wp && u.queue && u.queue.length) ? u.queue.shift() : null;
+      if (!nxt && u.queue) u.queue.length = 0;
+      return nxt;
+    }
+    G.nextWp = nextWp;
+    /** v10 spread: spots for a group round (x, y). Soldiers stand SPREAD_FIG apart (beyond one shell's or rocket's
+     *  blast radius, so one hit cannot take the whole group); vehicles a little more than their own length. Spots are the
+     *  points of a honeycomb, nearest the middle first. Where the ground is tight (trees, rocks, water, the map edge)
+     *  a spot moves in closer, and if there is no room at all the group packs together as it used to. */
+    var SPREAD_FIG = 190, HEX = (function () {
+      var out = [[0, 0]];
+      for (var ring = 1; ring <= 5; ring++) {
+        var q = ring, r = 0, dirs = [[-1, 1], [-1, 0], [0, -1], [1, -1], [1, 0], [0, 1]];
+        for (var d = 0; d < 6; d++) for (var st = 0; st < ring; st++) { out.push([q + r * 0.5, r * 0.866]); q += dirs[d][0]; r += dirs[d][1]; }
+      }
+      return out;
+    })();
+    function spreadSlots(x, y, order) {
+      var slots = [], nearOrder = propsNear(G.layout, x, y, 1100).slice(), used = {};
+      function free(u, cx, cy, gap) {
+        if (cx < 40 || cx > WORLD.w - 40 || cy < 40 || cy > WORLD.h - 30) return false;
+        var i;
+        for (i = 0; i < slots.length; i++) {
+          var s0 = slots[i];
+          var nx = (cx - s0.x) / (u.rx + s0.u.rx + gap), ny = (cy - s0.y) / (u.ry + s0.u.ry + gap);
+          if (nx * nx + ny * ny < 1) return false;
+        }
+        if (!u.fly) for (i = 0; i < nearOrder.length; i++) {
+          var p = nearOrder[i];
+          var px = (cx - p.x) / (u.rx + p.r + 4), py = (cy - p.y) / (u.ry + p.r * 0.8 + 4);
+          if (px * px + py * py < 1) return false;
+        }
+        return true;
+      }
+      /** can he walk straight from the middle of the order to that spot? A spot behind trees, rocks or water is "tight
+       *  ground": it is not used, so nobody is sent into a pocket in the woods he cannot get out of. */
+      function openWay(u, cx, cy) {
+        if (u.fly) return true;
+        var d = Math.hypot(cx - x, cy - y), n = Math.ceil(d / 22), i, k2;
+        for (i = 1; i < n; i++) {
+          var sx = x + (cx - x) * i / n, sy = y + (cy - y) * i / n;
+          for (k2 = 0; k2 < nearOrder.length; k2++) {
+            var p = nearOrder[k2], px = (sx - p.x) / (u.rx * 0.6 + p.r), py = (sy - p.y) / (u.ry * 0.6 + p.r * 0.8);
+            if (px * px + py * py < 1) return false;
+          }
+        }
+        return true;
+      }
+      order.forEach(function (u) {
+        var S = Math.max(SPREAD_FIG, u.rx * 2 + 70), spot = null, k, j;
+        // 1. a honeycomb point, or a place close beside it when a tree or rock sits on the point
+        for (k = 0; k < HEX.length && !spot; k++) {
+          if (used[k]) continue;
+          var hx = x + HEX[k][0] * S, hy = y + HEX[k][1] * S;
+          for (j = 0; j < 40 && !spot; j++) {
+            var rr = 11 * Math.sqrt(j), aa = j * 2.39996, cx = hx + Math.cos(aa) * rr, cy = hy + Math.sin(aa) * rr * 0.85;
+            if (rr > S * 0.42) break;
+            if (free(u, cx, cy, S * 0.5) && openWay(u, cx, cy)) { spot = { x: cx, y: cy, u: u }; used[k] = 1; }
+          }
+        }
+        // 2. no room to spread out: pack in round the middle
+        for (k = 0; k < 900 && !spot; k++) {
+          var r2 = 13 * Math.sqrt(k), a2 = k * 2.39996, tx = x + Math.cos(a2) * r2 * 1.15, ty = y + Math.sin(a2) * r2 * 0.9;
+          if (free(u, tx, ty, 10)) spot = { x: tx, y: ty, u: u };
+        }
+        if (!spot) spot = { x: x, y: y, u: u };
+        slots.push(spot);
+      });
+      return slots;
+    }
+    /** Move order: the units go to spread-out spots round (x, y). queue = true: "and THEN go there" (a waypoint added
+     *  after the place they are already going to; up to 8). Units fire at enemies they can see on the way. */
+    G.order = function (x, y, list, queue) {
       var all = list || G.selected;
       x = clamp(x, 40, WORLD.w - 40); y = clamp(y, 40, WORLD.h - 30);
       // v6 party: people still boarding a vehicle that is in this same order keep boarding (they remember the order)
-      var keep = partySplit(all, { kind: 'move', x: x, y: y });
+      var keep = queue ? [] : partySplit(all, { kind: 'move', x: x, y: y });
       list = all.filter(function (u) { return keep.indexOf(u) < 0 && controllable(u) && (u.kind !== 'vehicle' || u.riders.length || hasBoarders(u)); });
+      if (queue) list = list.filter(function (u) { return !u.board && !(u.kind === 'vehicle' && !u.riders.length); });
       if (!list.length) { if (keep.length) { G.markers.push({ x: x, y: y, t: 0 }); return; } return; }
       G.follow = true;
       var order = list.slice().sort(function (a, b) {
         if (b.rx !== a.rx) return b.rx - a.rx;
         return Math.hypot(a.data.x - x, a.data.y - y) - Math.hypot(b.data.x - x, b.data.y - y);
       });
-      var slots = [];
-      var nearOrder = propsNear(G.layout, x, y, 700).slice();
-      order.forEach(function (u) {
-        var spot = null;
-        for (var k = 0; k < 900 && !spot; k++) {
-          var r = 13 * Math.sqrt(k), a = k * 2.39996;
-          var cx = x + Math.cos(a) * r * 1.15, cy = y + Math.sin(a) * r * 0.9;
-          if (cx < 40 || cx > WORLD.w - 40 || cy < 40 || cy > WORLD.h - 30) continue;
-          var ok = true, i;
-          for (i = 0; i < slots.length && ok; i++) {
-            var s = slots[i];
-            var nx = (cx - s.x) / (u.rx + s.u.rx + 10), ny = (cy - s.y) / (u.ry + s.u.ry + 10);
-            if (nx * nx + ny * ny < 1) ok = false;
-          }
-          var P = nearOrder;
-          for (i = 0; i < P.length && ok && !u.fly; i++) {
-            var p = P[i];
-            var px = (cx - p.x) / (u.rx + p.r + 4), py = (cy - p.y) / (u.ry + p.r * 0.8 + 4);
-            if (px * px + py * py < 1) ok = false;
-          }
-          if (ok) spot = { x: cx, y: cy, u: u };
-        }
-        if (!spot) spot = { x: x, y: y, u: u };
-        slots.push(spot);
+      // soldiers of one order walk at the pace of the slowest of them, so they arrive together and stay spread out
+      var pace = 1e9; order.forEach(function (u) { if (u.kind === 'figure' && u.speed < pace) pace = u.speed; });
+      spreadSlots(x, y, order).forEach(function (spot) {
+        var u = spot.u, t = { x: spot.x, y: spot.y, wp: true, pace: u.kind === 'figure' && order.length > 1 ? pace : 0 };
+        if (queue && u.target && u.target.wp) { if (!u.queue) u.queue = []; if (u.queue.length < 8) u.queue.push(t); return; }
         if (u.kind === 'vehicle' && !u.riders.length) { u.pending = { kind: 'move', x: spot.x, y: spot.y }; return; }   // starts with the first driver
-        u.target = { x: spot.x, y: spot.y };
+        u.target = t; u.queue = [];
         u.drive = null; u.stuckT = 0; u.attack = null; u.board = null; u.partyOrder = null; u.pending = null; u.fireAt = null;
       });
       if (!G._remote) G.markers.push({ x: x, y: y, t: 0 });
@@ -3740,6 +3798,7 @@
         if (u.kind === 'vehicle' && WHEELED[u.vtype || 'photo'] && onRoadSurface(G.layout, d.x, d.y)) spd *= 1.15;   // v6: wheels like roads
         if (u.crushT > 0) { u.crushT -= dt; spd *= 0.6; }   // a tank crushing bushes slows down
         if (u.flagC) spd *= OBJ.CARRY_K;   // GM: a flag on his back
+        if (u.target && u.target.pace && u.kind === 'figure' && u.speed > u.target.pace) spd *= u.target.pace / u.speed;   // v10: a group keeps one pace
         // v6 parties: boarders hurry after a rolling vehicle; it eases off (70%) for them unless it is attacking or under fire
         if (u.board && Math.hypot(u.board.vx, u.board.vy) > 12) spd *= 1.25;
         if (u.kind === 'vehicle' && u.riders.length && u.riders.length < u.seats && !u.attack && !(G.time - (u.lastHit || -99) < 2)) {
@@ -3749,7 +3808,7 @@
         if (u.drive) { wx = u.drive.x * spd; wy = u.drive.y * spd; }
         else if (u.target) {
           var dx = u.target.x - d.x, dy = u.target.y - d.y, dist = Math.hypot(dx, dy);
-          if (dist < 7) { u.target = null; u.nav = null; }
+          if (dist < 7) { u.target = nextWp(u); u.nav = null; }
           else {
             var nx = dx / dist, ny = dy / dist;
             if (G.big && !u.fly && dist > 520) {   // v6 big maps: long trips follow a route round water and thick woods
@@ -3789,7 +3848,7 @@
               u.unstick = { t: 0.8, x: Math.cos(back), y: Math.sin(back) }; u.unstuck = (u.unstuck || 0) + 1; u.stuckT = 0; u.nav = null;
             }
             if (u.board) { if (u.stuckT > 3) u.stuckT = 0; }   // v6: an enter order is persistent: keep going
-            else if ((u.stuckT > 0.9 && dist < 170) || u.stuckT > 3) { u.target = null; u.stuckT = 0; u.unstuck = 0; }
+            else if ((u.stuckT > 0.9 && dist < 170) || u.stuckT > 3) { u.target = nextWp(u); u.stuckT = 0; u.unstuck = 0; }
             if (dist < 60) u.unstuck = 0;
           }
         }
@@ -4832,6 +4891,15 @@
     /** order ripples, last-seen ghosts, sight + weapon rings (ground-plane transform) */
     function drawGroundMarks(c, t) {
       var i;
+      // v10: where the selected units are going next: a dashed line to each queued waypoint, a dot on each
+      if (G.mode === 'fight') G.selected.forEach(function (u) {
+        if (!u.target || !u.target.wp || !u.queue || !u.queue.length || !G.alive(u)) return;
+        c.save(); c.globalAlpha = 0.75; c.lineWidth = 3; c.strokeStyle = '#ffc93c'; c.setLineDash([10, 9]);
+        c.beginPath(); c.moveTo(u.target.x, u.target.y); u.queue.forEach(function (q) { c.lineTo(q.x, q.y); }); c.stroke();
+        c.setLineDash([]); c.fillStyle = '#ffc93c'; c.strokeStyle = '#1d1b2c'; c.lineWidth = 2;
+        [u.target].concat(u.queue).forEach(function (q) { c.beginPath(); c.ellipse(q.x, q.y, 7, 7, 0, 0, 6.2832); c.fill(); c.stroke(); });
+        c.restore();
+      });
       G.markers.forEach(function (m) {
         var p = m.t / 0.8, col = m.att ? '#ff5a5f' : m.inn ? '#3ecf6e' : '#ffc93c';
         for (var r = 0; r < 2; r++) {
@@ -6005,7 +6073,9 @@
     var teamB = btn({ icon: 'team', word: 'team', cls: 'small sel-team', onClick: function () { if (!G.flipTeam()) bump(teamB); else { sfx('click'); syncObj(false); } focusStage(); } });
     var inB = btn({ icon: 'getIn', word: 'in', cls: 'small green sel-in', silent: true, onClick: function () { if (!G.enterNearest()) bump(inB); focusStage(); } });
     var outB = btn({ icon: 'getOut', word: 'out', cls: 'small yellow sel-out', silent: true, onClick: function () { if (!G.exit().length) bump(outB); focusStage(); } });
-    selBar.appendChild(teamB); selBar.appendChild(inB); selBar.appendChild(outB);
+    // v10 waypoints: while "then" is on, every move order is added AFTER the ones already given
+    var thenB = btn({ icon: 'route', word: 'then', cls: 'small sel-then', silent: true, onClick: function () { G.thenArmed = !G.thenArmed; thenB.classList.toggle('on', !!G.thenArmed); sfx('click'); focusStage(); } });
+    selBar.appendChild(teamB); selBar.appendChild(inB); selBar.appendChild(outB); selBar.appendChild(thenB);
     topLeft.appendChild(selBar);
     stage.appendChild(topLeft);
     var banner = h('div', 'win-ban');
@@ -6151,7 +6221,7 @@
         else cp.appendChild(h('span', 'kletter', content));
         return cp;
       }
-      [[['Ctrl', 'mouseL'], 'groupAdd'], [['mouseL', 'drag'], 'boxSel'], [['mouseR'], 'target'], [['move4', 'WASD'], 'person'], [[' '], 'pow'], [['H'], 'hop'], [['E'], 'getIn'], [['X'], 'getOut'], [['T'], 'team'], [['F'], 'flip'], [['P'], 'pause'], [['+', '-'], 'zoomIn']].filter(function (g) { return !(M && g[1] === 'team'); }).forEach(function (g) {
+      [[['Ctrl', 'mouseL'], 'groupAdd'], [['mouseL', 'drag'], 'boxSel'], [['mouseR'], 'target'], [['Shift', 'mouseR'], 'route'], [['move4', 'WASD'], 'person'], [[' '], 'pow'], [['H'], 'hop'], [['E'], 'getIn'], [['X'], 'getOut'], [['T'], 'team'], [['F'], 'flip'], [['P'], 'pause'], [['+', '-'], 'zoomIn']].filter(function (g) { return !(M && g[1] === 'team'); }).forEach(function (g) {
         var grp = h('div', 'kh-group');
         g[0].forEach(function (k) {
           if (k === 'mouseL' || k === 'mouseR') { var mc = h('span', 'kmouse'); mc.appendChild(iconEl(k)); grp.appendChild(mc); }
@@ -6346,6 +6416,9 @@
       teamB.style.display = teamable ? '' : 'none';
       inB.style.display = people ? '' : 'none';
       outB.style.display = riders ? '' : 'none';
+      var movers = (G.mode === 'fight' || !!M) && sel.some(function (u) { return G.groupable(u); });
+      thenB.style.display = movers ? '' : 'none';
+      if (!movers && G.thenArmed) { G.thenArmed = false; thenB.classList.remove('on'); }
       var tm = sel.length ? sel[0].team : 'none';
       TEAMS.forEach(function (t) { teamB.classList.toggle('team-' + t, tm === t); });
       s.classList.toggle('fighting', G.mode === 'fight');
@@ -6633,10 +6706,10 @@
       G.cam.x -= dx / G.zoom; G.cam.y -= dy / (G.zoom * TILT);
       G.clampCam();
     }
-    function moveOrderAt(p) {
+    function moveOrderAt(p, queue) {
       if (!G.selected.length) return false;
       var w = G.screenToWorld(p.x, p.y);
-      G.order(w.x, w.y);
+      G.order(w.x, w.y, null, !!(queue || G.thenArmed));
       return true;
     }
     /** v10 boarding: the selected people who could get into vehicle v right now */
@@ -6781,10 +6854,11 @@
       if (gst.kind !== 'pending') return;
       if (gst.touch) { clickAt(p, e, true); return; }
       if (gst.btn === 0) clickAt(p, e, false);
-      else if (gst.btn === 2) { if (armed) arm(null); else rightClickAt(p); }
+      else if (gst.btn === 2) { if (armed) arm(null); else rightClickAt(p, e.shiftKey || e.ctrlKey || e.metaKey); }
     }
-    function rightClickAt(p) {
+    function rightClickAt(p, queue) {
       if (!G.selected.length) return;
+      if (queue) { moveOrderAt(p, true); return; }   // v10: Shift + right-click = "and then go there"
       var u = G.unitAt(p.x, p.y, 4);
       if (u && G.command(u)) return;
       var wp2 = G.screenToWorld(p.x, p.y), pr = !u && G.propAt(wp2.x, wp2.y);   // v6: tank / bazooka: fire at that tree
@@ -8607,6 +8681,7 @@
   function gateOn() { if (window.BB_TEST_NOGATE === true) return false; return state.settings.gate !== false; }
   function gateDue() {
     if (!gateOn()) return false;
+    try { if (window.BBTutor && window.BBTutor.active()) return false; } catch (e) { /* ignore */ }   // the walkthrough goes straight to the field
     var t = Number(state.settings.gatePass) || 0, now = Date.now();
     if (!t || now < t || now - t >= GATE_MS) return true;
     return new Date(t).toDateString() !== new Date(now).toDateString();   // a new day asks again
@@ -9647,7 +9722,7 @@
         G._remote = true;
         try {
           switch (o.type) {
-            case 'move': G.order(o.x, o.y, list); break;
+            case 'move': G.order(o.x, o.y, list, !!o.q); break;
             case 'attack': { var t = byNid[o.target]; if (t && !t.dead && G.enemies(list[0], t)) G.attackOrder(list, t); break; }
             case 'enter': { var v = byNid[o.target]; if (v && v.kind === 'vehicle' && !v.dead) G.enter(list.filter(function (u) { return u.kind === 'figure'; }), v, true); break; }
             case 'exit': G.exit(list.filter(function (u) { return u.kind === 'vehicle' && u.riders.length; })); break;
@@ -9987,9 +10062,10 @@
       }
       NB.sendO = sendO;
       function ownIds(list) { return (list || G.selected).filter(function (u) { return u && u.nid && G.mine(u) && G.alive(u) && !u.inVeh; }).map(function (u) { return u.nid; }); }
-      G.order = function (x, y, list) {
+      G.order = function (x, y, list, queue) {
         var ids = ownIds(list); if (!ids.length) return;
-        sendO('move', ids, { x: Math.round(clamp(x, 40, WORLD.w - 40)), y: Math.round(clamp(y, 40, WORLD.h - 30)) });
+        var mv = { x: Math.round(clamp(x, 40, WORLD.w - 40)), y: Math.round(clamp(y, 40, WORLD.h - 30)) }; if (queue) mv.q = 1;
+        sendO('move', ids, mv);
         G.follow = true; G.markers.push({ x: x, y: y, t: 0 }); if (G.markers.length > 6) G.markers.shift();
       };
       G.attackOrder = function (list, target) {
