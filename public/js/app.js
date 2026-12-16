@@ -8988,12 +8988,43 @@
     help.appendChild(h('p', null, kind === 'host' ? 'The other computer that started this game has left or lost its connection.' : 'Some home, school or phone networks block direct connections between two computers.'));
     help.appendChild(h('p', null, kind === 'host' ? 'Start a new game from the online screen.' : 'Try again, or join from another network (for example a home Wi-Fi instead of a school one).'));
     row.appendChild(btn({ icon: 'help', word: '?', cls: 'small grey fail-q', silent: true, onClick: function () { s.classList.toggle('help-open'); } }));
+    if (kind === 'host' && LOST_WHY) art.appendChild(h('div', 'fail-why', 'code: ' + LOST_WHY.replace(/[^a-z0-9-]/gi, '').slice(0, 20)));   // which kind of break (for whoever looks after the game)
     s.appendChild(row);
     s.appendChild(help);
     APP.appendChild(s);
     say(kind === 'host' ? 'host left' : 'cannot connect');
   }
   function renderOLost() { renderOFail('host'); }
+  /** v10: the link to the host broke in the middle of a battle. Join the same room again with the same name (the host
+   *  keeps the seat and sends the whole battle again); up to 3 tries in 30 s, a small "wait" sign meanwhile. */
+  var LOST_WHY = '', reconnecting = null;
+  function onlineReconnect(code) {
+    if (reconnecting) return;
+    var sign = h('div', 'net-note'); sign.appendChild(iconEl('hourglass')); sign.appendChild(h('span', 'wd', 'wait'));
+    document.body.appendChild(sign); say('wait');
+    var R = reconnecting = { tries: 0, sign: sign, until: Date.now() + 30000 };   // give up after 30 s (or 3 tries)
+    setTimeout(function () { if (reconnecting === R && !(OR && OR.deploy)) { if (OR && OR.S) { try { OR.S.leave(); } catch (e) { /* ignore */ } OR = null; } end(false); } }, 30000);
+    function end(ok) { if (reconnecting === R) reconnecting = null; try { sign.remove(); } catch (e) { /* ignore */ } if (!ok) go('olost'); }
+    (function attempt() {
+      if (reconnecting !== R) return;
+      R.tries++;
+      window.BBOnline.join(code, myNick()).then(function (S2) {
+        if (reconnecting !== R) { try { S2.leave(); } catch (e) { /* ignore */ } return; }
+        onlineBegin(S2);
+        // the host now sends the battle again ("deploy"), which opens the battle screen; give that 20 s
+        var t0 = Date.now(), iv = setInterval(function () {
+          if (!OR || OR.S !== S2) { clearInterval(iv); end(state.screen !== 'obattle' ? true : true); return; }
+          if (OR.deploy && OR.nb) { clearInterval(iv); end(true); return; }
+          if (Date.now() - t0 > 20000) { clearInterval(iv); OR = null; try { S2.leave(); } catch (e) { /* ignore */ } end(false); }
+        }, 250);
+      }, function (er) {
+        var c = er && er.code;
+        // not there any more (room closed, battle over): stop. Anything else (host has not noticed yet, network blip): again
+        if (c === 'gone' || c === 'not_found' || c === 'started' || c === 'full' || R.tries >= 3 || Date.now() > R.until) { end(false); return; }
+        setTimeout(attempt, 1500);
+      });
+    })();
+  }
 
   /* ---------------- session plumbing (one dispatcher for every screen) ---------------- */
   function onlineBegin(S) {
@@ -9002,7 +9033,13 @@
     S.on('lobby', function () { if (OR && OR.S === S && OR.onLobby) OR.onLobby(); });
     S.on('host', function (m) { onlineHostMsg(S, m); });
     S.on('snap', function (buf) { if (OR && OR.nb && OR.nb.onSnap) OR.nb.onSnap(buf); });
-    S.on('hostLost', function () { if (!OR || OR.S !== S) return; OR = null; S.leave(); go('olost'); });
+    S.on('hostLost', function (why) {
+      if (!OR || OR.S !== S) return;
+      var inBattle = state.screen === 'obattle', code = S.code;
+      OR = null; S.leave();
+      LOST_WHY = String(why || '');
+      if (inBattle && code) onlineReconnect(code); else go('olost');   // v10: a dropped guest tries to get back in by himself
+    });
     S.on('fail', function (why) {
       if (!OR || OR.S !== S) return;
       if (why === 'token' && S.phase === 'lobby') { OR = null; S.leave(); go('online'); setTimeout(function () { askNick(function () { refresh(); }); }, 200); return; }   // another guest took his nickname
@@ -9016,7 +9053,14 @@
       S.on('order', function (p, o) { if (OR && OR.nb && OR.nb.onOrder) OR.nb.onOrder(p, o); });
       S.on('pauseReq', function (p, on) { if (OR && OR.nb) OR.nb.pauseReq(p.id, on); });
       S.on('resync', function () { if (OR && OR.nb) OR.nb.forceFull = true; });
-      S.on('lost', function (p) { if (OR && OR.nb) OR.nb.onLost(p); else if (OR && OR.oc && OR.oc.onLost) OR.oc.onLost(p); });
+      S.on('lost', function (p) {
+        if (OR && OR.nb) OR.nb.onLost(p); else if (OR && OR.oc && OR.oc.onLost) OR.oc.onLost(p);
+        // v10: tell the host that a player dropped (he may come back by himself in a few seconds)
+        try {
+          var pp = h('div', 'net-note bad'); pp.appendChild(iconEl('person')); pp.appendChild(iconEl('bolt')); pp.appendChild(h('span', 'wd', String(p && p.name || '').slice(0, 12)));
+          document.body.appendChild(pp); setTimeout(function () { pp.remove(); }, 3500); sfx('clunk'); say('lost');
+        } catch (e) { /* ignore */ }
+      });
       S.on('rejoin', function (p) { onlineRejoin(p); });
     }
   }
@@ -10181,6 +10225,7 @@
   // small debug/extension handle (phase 2+ and tests)
   window.BrickBattle = {
     state: state, TERRAINS: TERRAINS, WORLD: WORLD, TILT: TILT,
+    netSession: function () { return OR && OR.S; },   // tests: the live online session
     normScene: normScene, makeLayout: makeLayout,
     game: function () { return game; },
     go: go,

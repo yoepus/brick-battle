@@ -20,7 +20,7 @@
  */
 (function () {
   'use strict';
-  var POLL_FAST = 700, POLL_BACKOFF = 2000, POLL_SLOW = 5000, POLL_KEEP = 90000, CONNECT_TIMEOUT = 15000, HB_EVERY = 2000, LOST_AFTER = 8000;
+  var POLL_FAST = 700, POLL_BACKOFF = 2000, POLL_SLOW = 5000, POLL_KEEP = 90000, CONNECT_TIMEOUT = 15000, HB_EVERY = 2000, LOST_AFTER = 12000;
   var MAX_CTL = 64 * 1024, MAX_SNAP = 8 * 1024;
   var COND = { latency: 0, jitter: 0, loss: 0, stallUntil: 0 };
 
@@ -291,9 +291,15 @@
   };
   Endpoint.prototype.beat = function () {
     var E = this, t = now();
+    // This check runs on a timer. If the page itself stood still (tab in the background, phone screen off, a long
+    // freeze while a map is built), the timer wakes up BEFORE the messages that arrived meanwhile are handed over:
+    // silence measured across such a gap says nothing about the other side. Start counting again from now.
+    var stalled = E.lastTick && t - E.lastTick > 3000;
+    E.lastTick = t;
     Object.keys(E.links).forEach(function (k) {
       var L = E.links[k];
       if (L.state !== 'open') return;
+      if (stalled) L.lastHeard = t;
       if (t - (L.lastBeat || 0) >= HB_EVERY) { L.lastBeat = t; L.json({ t: 'hb' }); }
       if (t - L.lastHeard > LOST_AFTER) L.close('silent');
     });
