@@ -342,7 +342,7 @@
     document.body.classList.add('rl-' + (s.readingLevel === 1 || s.readingLevel === 3 ? s.readingLevel : 2));
     try { if (window.Speech) window.Speech.setEnabled(!!s.speak); } catch (e) { /* ignore */ }
     try { if (window.Sfx) window.Sfx.setEnabled(s.sound !== false); } catch (e) { /* ignore */ }
-    try { if (window.Sfx && window.Sfx.setMusic) { window.Sfx.musicWant = musicWant; window.Sfx.setMusic(s.music !== false); } } catch (e) { /* ignore */ }
+    try { if (window.Sfx && window.Sfx.setMusic) { window.Sfx.musicWant = musicWant; window.Sfx.setMusic(s.music !== false && s.sound !== false); /* the speaker (mute) button silences the music too */ } } catch (e) { /* ignore */ }
     renderEar();
   }
   /** v10 music: which tune fits right now. Silence while he reads, spells or counts (nothing may compete with the words). */
