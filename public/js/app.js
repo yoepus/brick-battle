@@ -135,6 +135,7 @@
     move4: '<path d="M12 3v18M3 12h18"/><path d="M9 5.5 12 2.5l3 3M9 18.5l3 3 3-3M5.5 9l-3 3 3 3M18.5 9l3 3-3 3"/>',
     target: '<ellipse cx="12" cy="18.5" rx="8.5" ry="3.2"/><path d="M12 18.5V3.5"/><path d="M12 4h7l-2 3 2 3h-7" ' + DOT + '/>',
     route: '<circle cx="5" cy="18" r="2.5"/><circle cx="12" cy="8" r="2.5"/><circle cx="19.5" cy="15" r="2.5"/><path d="M6.6 16.2l3.8-6M14.2 9.6l3.6 3.6"/>',
+    qr: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v3M14 20h3M20 20h1"/>',
     note: '<path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>',
     speakerOff: '<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16 9l5 6M21 9l-5 6"/>',
     swords: '<path d="M4 3.5h3.5L18 14"/><path d="M20 3.5h-3.5L6 14"/><path d="M15 17l4-4M9 17l-4-4"/><path d="M17.5 15.5l3 3-1.5 1.5-3-3M6.5 15.5l-3 3 1.5 1.5 3-3"/>',
@@ -580,7 +581,7 @@
     tiles.appendChild(playT);
     tiles.appendChild(btn({ icon: 'star', word: 'missions', phrase: 'missions', cls: 'tile blue tile-missions', onClick: function () { go('missions'); } }));
     // MP: online play - only when the site offers it and the browser can make direct connections (never in the artifact)
-    if (onlineOK()) { tiles.appendChild(btn({ icon: 'globe', word: 'online', phrase: 'play online', cls: 'tile navy tile-online', onClick: function () { go('online'); } })); s.classList.add('has-online'); }
+    if (onlineOK() || nearOK()) { tiles.appendChild(btn({ icon: 'globe', word: 'online', phrase: 'play online', cls: 'tile navy tile-online', onClick: function () { go('online'); } })); s.classList.add('has-online'); }
     s.appendChild(tiles);
     APP.appendChild(s);
 
@@ -8815,6 +8816,11 @@
   var EMOTES = [['thumb', 'yes'], ['laugh', 'ha ha'], ['oops', 'oops'], ['gg', 'good game']];
   function BrickBattleUI() { return window.BrickBattle && window.BrickBattle.ui; }
   function onlineOK() { try { return !!(window.BBOnline && window.BBOnline.available()); } catch (e) { return false; } }
+  /** v10 "near" play (two devices on one Wi-Fi or hotspot, no internet, paired with QR codes): any browser with direct
+   *  links and a way to pair; not inside Claude, where direct links are blocked. */
+  function nearOK() { try { return typeof window.RTCPeerConnection === 'function' && !!(window.BBNet && window.BBNet.lan) && !window.claude; } catch (e) { return false; } }
+  function lanOn() { try { return !!(window.BBNet && window.BBNet.lan && window.BBNet.lan.on()); } catch (e) { return false; } }
+  function serverOnline() { try { return !!(window.BB_API && window.BB_API.online === true); } catch (e) { return false; } }
   // the back end's answer (store.js sets window.BB_API from /api/me) can come after Home was drawn
   window.addEventListener('bb-api', function () { if (state.screen === 'home') { try { refresh(); } catch (e) { /* ignore */ } } });
   function hostNow() { return (window.performance ? performance.now() : Date.now()) / 1000; }
@@ -8876,11 +8882,175 @@
     nb.querySelector('.w').textContent = nick || 'name';
     bar.appendChild(nb);
     s.appendChild(bar);
+    if (!OR && lanOn()) { try { window.BBNet.lan.stop(); } catch (e) { /* ignore */ } }   // back from a near game: the website's way again
     var tiles = h('div', 'tiles');
-    tiles.appendChild(btn({ icon: 'house', word: 'host', phrase: 'host a game', cls: 'tile green', onClick: function () { withNick(function () { go('ohost'); }); } }));
-    tiles.appendChild(btn({ icon: 'key', word: 'join', phrase: 'join a game', cls: 'tile blue', onClick: function () { withNick(function () { go('ojoin'); }); } }));
+    if (serverOnline()) {
+      tiles.appendChild(btn({ icon: 'house', word: 'host', phrase: 'host a game', cls: 'tile green', onClick: function () { withNick(function () { go('ohost'); }); } }));
+      tiles.appendChild(btn({ icon: 'key', word: 'join', phrase: 'join a game', cls: 'tile blue', onClick: function () { withNick(function () { go('ojoin'); }); } }));
+    }
+    if (nearOK()) tiles.appendChild(btn({ icon: 'qr', word: 'near', phrase: 'play near', cls: 'tile yellow tile-near', onClick: function () { withNick(function () { go('onear'); }); } }));
     s.appendChild(tiles);
     APP.appendChild(s);
+  }
+  /* ---------------- v10 "near": pair two devices with QR codes, no internet ----------------
+   * The joining device shows code 1, the host scans it and shows code 2, the joining device scans that. */
+  var vendorP = null;
+  function loadVendor() {
+    if (vendorP) return vendorP;
+    function one(src, ok) { return new Promise(function (res, rej) { if (ok()) return res(); var sc = document.createElement('script'); sc.src = src; sc.onload = function () { res(); }; sc.onerror = function () { rej(new Error(src)); }; document.head.appendChild(sc); }); }
+    vendorP = Promise.all([one('js/vendor/qrcode.js', function () { return typeof window.qrcode === 'function'; }), one('js/vendor/jsQR.js', function () { return typeof window.jsQR === 'function'; })]);
+    vendorP.catch(function () { vendorP = null; });
+    return vendorP;
+  }
+  /** the QR picture for a text: black on white with a quiet border, as big as the box allows */
+  function qrCanvas(text) {
+    var q = window.qrcode(0, 'L'); q.addData(text, 'Byte'); q.make();
+    var n = q.getModuleCount(), quiet = 4, px = Math.max(3, Math.floor(900 / (n + quiet * 2)));
+    var cv = document.createElement('canvas'); cv.width = cv.height = (n + quiet * 2) * px; cv.className = 'qr-cv';
+    var c = cv.getContext('2d'); c.fillStyle = '#fff'; c.fillRect(0, 0, cv.width, cv.height); c.fillStyle = '#000';
+    for (var y = 0; y < n; y++) for (var x = 0; x < n; x++) if (q.isDark(y, x)) c.fillRect((x + quiet) * px, (y + quiet) * px, px, px);
+    cv.setAttribute('data-n', n);
+    return cv;
+  }
+  /** camera scanner inside box: calls onText(text) for every code it reads until stop() */
+  function qrScanner(box, onText) {
+    var video = document.createElement('video'); video.className = 'qr-video'; video.setAttribute('playsinline', ''); video.muted = true;
+    box.appendChild(video);
+    var SC = { stream: null, timer: 0, stopped: false, ok: false }, det = null, cv = document.createElement('canvas'), busyNow = false;
+    try { if ('BarcodeDetector' in window) det = new window.BarcodeDetector({ formats: ['qr_code'] }); } catch (e) { det = null; }
+    function got(t) { if (!SC.stopped && typeof t === 'string' && t.slice(0, 2) === 'BB') onText(t); }
+    function tick() {
+      if (SC.stopped || busyNow || video.readyState < 2 || !video.videoWidth) return;
+      busyNow = true;
+      var fin = function () { busyNow = false; };
+      var soft = function () {   // the bundled reader (Windows and others without a built-in one)
+        try {
+          var k = Math.min(1, 1280 / Math.max(video.videoWidth, video.videoHeight));   // full camera detail: small or distant codes still read
+          cv.width = Math.round(video.videoWidth * k); cv.height = Math.round(video.videoHeight * k);
+          var c = cv.getContext('2d', { willReadFrequently: true }); c.drawImage(video, 0, 0, cv.width, cv.height);
+          var d = c.getImageData(0, 0, cv.width, cv.height), r = window.jsQR ? window.jsQR(d.data, d.width, d.height, { inversionAttempts: 'dontInvert' }) : null;
+          if (r && r.data) got(r.data);
+        } catch (e) { /* ignore */ }
+        fin();
+      };
+      if (det) det.detect(video).then(function (codes) { if (codes && codes.length) { got(codes[0].rawValue); fin(); } else soft(); }, soft);
+      else soft();
+    }
+    SC.start = function () {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return Promise.reject(new Error('nocam'));
+      return navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } }).then(function (st) {
+        if (SC.stopped) { st.getTracks().forEach(function (t) { t.stop(); }); return; }
+        SC.stream = st; SC.ok = true; video.srcObject = st;
+        var pl = video.play(); if (pl && pl.catch) pl.catch(function () { /* ignore */ });
+        SC.timer = setInterval(tick, 180);
+      });
+    };
+    SC.stop = function () { SC.stopped = true; if (SC.timer) clearInterval(SC.timer); try { if (SC.stream) SC.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) { /* ignore */ } try { video.srcObject = null; } catch (e) { /* ignore */ } };
+    return SC;
+  }
+  /** ask for the camera once, up front. Besides scanning, a page that may use the camera gets the device's real
+   *  local address in its connection details, which a hotspot needs. Never fails the flow. */
+  function camWarm() {
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return Promise.resolve(false);
+      return navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' } } }).then(function (st) { NEAR_WARM = st; return true; }, function () { return false; });
+    } catch (e) { return Promise.resolve(false); }
+  }
+  var NEAR_WARM = null;
+  function camCool() { try { if (NEAR_WARM) NEAR_WARM.getTracks().forEach(function (t) { t.stop(); }); } catch (e) { /* ignore */ } NEAR_WARM = null; }
+
+  function renderONear() {
+    var s = h('div', 'screen screen-onear'), LAN = window.BBNet.lan, live = { scan: null, S: null, done: false, role: null };
+    function cleanup() { if (live.scan) { live.scan.stop(); live.scan = null; } camCool(); }
+    function cancel() {
+      cleanup(); live.done = true;
+      try { if (live.S && !OR) live.S.leave(); } catch (e) { /* ignore */ }
+      try { LAN.onOut(null); if (!OR) LAN.stop(); } catch (e) { /* ignore */ }
+      go('online');
+    }
+    s.appendChild(onlineTopbar(cancel));
+    var body = h('div', 'near-body'); s.appendChild(body);
+    APP.appendChild(s);
+    function clear() { if (live.scan) { live.scan.stop(); live.scan = null; } while (body.firstChild) body.removeChild(body.firstChild); }
+    function head(icon, word, n) {
+      var hd = h('div', 'near-head');
+      hd.appendChild(h('span', 'near-n', String(n)));
+      hd.appendChild(iconEl(icon, 'near-ic')); hd.appendChild(h('span', 'near-w', word));
+      body.appendChild(hd); say(word);
+    }
+    function fail() { cleanup(); live.done = true; try { LAN.onOut(null); LAN.stop(); } catch (e) { /* ignore */ } go('ofail'); }
+
+    function choose() {
+      clear();
+      var tiles = h('div', 'tiles near-tiles');
+      tiles.appendChild(btn({ icon: 'house', word: 'host', phrase: 'host a game', cls: 'tile green near-host', onClick: function () { begin('host'); } }));
+      tiles.appendChild(btn({ icon: 'key', word: 'join', phrase: 'join a game', cls: 'tile blue near-join', onClick: function () { begin('guest'); } }));
+      body.appendChild(tiles);
+    }
+    function begin(role) {
+      live.role = role;
+      clear(); body.appendChild(loaderEl());
+      Promise.all([loadVendor(), camWarm()]).then(function () {
+        if (live.done) return;
+        LAN.start(role);
+        if (role === 'host') {
+          window.BBOnline.host(myNick(), '1v1').then(function (S) {
+            if (live.done) { try { S.leave(); } catch (e) { /* ignore */ } return; }
+            live.S = S;
+            S.on('join', function () { if (live.done) return; live.done = true; cleanup(); onlineBegin(S); go('lobby'); });
+            LAN.onOut(function (text) { if (!live.done) showCode(text, 2); });   // his answer is ready: show it
+            scanStep(1);
+          }, fail);
+        } else {
+          LAN.onOut(function (text) { if (!live.done) showCode(text, 1); });     // this device's code comes first
+          window.BBOnline.join('NEAR', myNick()).then(function (S) {
+            if (live.done) { try { S.leave(); } catch (e) { /* ignore */ } return; }
+            live.done = true; cleanup(); onlineBegin(S); go('lobby');
+          }, function () { if (!live.done) fail(); });
+        }
+      }, fail);
+    }
+    /** show this device's code. n = 1: the joining device shows first; n = 2: the host shows the answer. */
+    function showCode(text, n) {
+      clear();
+      head('qr', 'show', n);
+      var wrap = h('div', 'qr-wrap'); wrap.appendChild(qrCanvas(text)); body.appendChild(wrap);
+      var row = h('div', 'row center near-row');
+      if (n === 1) row.appendChild(btn({ icon: 'camera', word: 'scan', cls: 'green near-next', onClick: function () { scanStep(2); } }));
+      else { var w = h('div', 'near-wait'); w.appendChild(iconEl('hourglass')); row.appendChild(w); }
+      row.appendChild(btn({ icon: 'copy', word: 'copy', cls: 'small grey near-copy', silent: true, onClick: function () { try { navigator.clipboard.writeText(text); sfx('click'); } catch (e) { /* ignore */ } } }));
+      body.appendChild(row);
+      s.setAttribute('data-step', 'show' + n);
+    }
+    /** scan the other device's code. n = 1: the host scans the joiner's; n = 2: the joiner scans the host's. */
+    function scanStep(n) {
+      clear();
+      head('camera', 'scan', n);
+      var box = h('div', 'qr-scan'); body.appendChild(box);
+      var taken = false;
+      function take(text) {
+        if (taken || live.done) return;
+        taken = true;
+        LAN.deliver(text).then(function () {
+          sfx('coin');
+          if (live.scan) { live.scan.stop(); live.scan = null; }
+          clear(); body.appendChild(loaderEl());   // host: his answer code appears in a moment; joiner: the link comes up
+          s.setAttribute('data-step', 'wait' + n);
+        }, function () { taken = false; sfx('clunk'); bump(box); });   // not the right code (his own, or something else)
+      }
+      live.scan = qrScanner(box, take);
+      live.scan.start().catch(function () { box.classList.add('nocam'); box.appendChild(iconEl('camera', 'nocam-ic')); });
+      var row = h('div', 'row center near-row');
+      if (n === 2) row.appendChild(btn({ icon: 'qr', word: 'show', cls: 'small blue near-back', onClick: function () { var t = LAN.lastOut(); if (t) showCode(t, 1); } }));
+      // no camera (or it will not read): the code can be pasted as text
+      row.appendChild(btn({ icon: 'copy', word: 'paste', cls: 'small grey near-paste', silent: true, onClick: function () {
+        var useText = function (t) { if (t) take(String(t)); };
+        try { navigator.clipboard.readText().then(useText, function () { var t = window.prompt('code'); useText(t); }); } catch (e) { useText(window.prompt('code')); }
+      } }));
+      body.appendChild(row);
+      s.setAttribute('data-step', 'scan' + n);
+    }
+    choose();
   }
   function renderOHost() {
     var s = h('div', 'screen screen-ohost');
@@ -9038,7 +9208,7 @@
       var inBattle = state.screen === 'obattle', code = S.code;
       OR = null; S.leave();
       LOST_WHY = String(why || '');
-      if (inBattle && code) onlineReconnect(code); else go('olost');   // v10: a dropped guest tries to get back in by himself
+      if (inBattle && code && !lanOn()) onlineReconnect(code); else go('olost');   // a near game cannot re-pair by itself (it needs the two codes again)   // v10: a dropped guest tries to get back in by himself
     });
     S.on('fail', function (why) {
       if (!OR || OR.S !== S) return;
@@ -10174,7 +10344,7 @@
 
   var SCREENS = {
     // MP: online play
-    online: renderOnline, ohost: renderOHost, ojoin: renderOJoin, lobby: renderLobby, oarmy: renderOArmy, ofail: function () { renderOFail(''); }, olost: renderOLost,
+    online: renderOnline, onear: renderONear, ohost: renderOHost, ojoin: renderOJoin, lobby: renderLobby, oarmy: renderOArmy, ofail: function () { renderOFail(''); }, olost: renderOLost,
     obattle: function () {
       if (!OR || !OR.deploy) { go(OR ? 'lobby' : 'online'); return; }
       renderPlay({ online: OR, cart: netCart(OR.S, OR.S.me) });

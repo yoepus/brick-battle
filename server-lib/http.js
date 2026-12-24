@@ -24,7 +24,7 @@ export const SECURITY_HEADERS = {
   'X-Frame-Options': 'DENY',
   'Cross-Origin-Opener-Policy': 'same-origin',
   'Cross-Origin-Resource-Policy': 'same-origin',
-  'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()'
+  'Permissions-Policy': 'camera=(self), microphone=(), geolocation=(), payment=(), usb=()'
 };
 
 export function securityHeaders(res, isHttps) {

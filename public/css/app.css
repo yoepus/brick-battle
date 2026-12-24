@@ -1542,3 +1542,29 @@ body.compact .obj-middle .oh-bar { width: 46px; }
 .net-note .wd { font-weight: 800; font-size: 26px; }
 .fail-art { position: relative; }
 .fail-why { position: absolute; left: 0; right: 0; bottom: -26px; text-align: center; color: #fff; opacity: .85; font-size: 16px; font-weight: 700; }
+
+/* v10 "near" play: pairing two devices with QR codes */
+.screen-onear { display: flex; flex-direction: column; }
+.near-body { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 6px 10px 10px; }
+.near-tiles { width: 100%; grid-template-columns: repeat(2, 1fr); }
+.near-head { display: flex; align-items: center; gap: 12px; color: #fff; --ic: 40px; }
+.near-n { width: 44px; height: 44px; border-radius: 50%; background: var(--yellow); color: var(--ink); border: 3px solid var(--ink); display: grid; place-items: center; font-weight: 800; font-size: 26px; }
+.near-w { font-weight: 800; font-size: 34px; text-transform: lowercase; }
+.qr-wrap { flex: 1; min-height: 0; aspect-ratio: 1 / 1; max-width: 100%; background: #fff; border: 5px solid var(--ink); border-radius: 18px; padding: 6px; display: grid; place-items: center; }
+.qr-cv { width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; }
+.qr-scan { flex: 1; min-height: 0; aspect-ratio: 4 / 3; max-width: 100%; background: #0d0c18; border: 5px solid var(--ink); border-radius: 18px; overflow: hidden; display: grid; place-items: center; position: relative; }
+.qr-video { width: 100%; height: 100%; object-fit: cover; }
+.qr-scan.nocam .qr-video { display: none; }
+.nocam-ic { --ic: 90px; color: #fff; opacity: .5; }
+.near-row { gap: 14px; }
+.near-wait { --ic: 44px; color: #fff; animation: tut-pulse 1s ease-in-out infinite; }
+
+/* near play on a wide, low screen (a phone held sideways): the code or camera fills the height, the buttons sit beside it */
+@media (orientation: landscape) and (max-height: 560px) {
+  .near-body { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto 1fr; align-items: center; justify-items: center; column-gap: 14px; padding: 2px 10px 6px; }
+  .near-body > .near-head { grid-column: 2; grid-row: 1; align-self: end; }
+  .near-body > .qr-wrap, .near-body > .qr-scan { grid-column: 1; grid-row: 1 / span 2; height: 100%; flex: none; padding: 3px; border-width: 4px; border-radius: 12px; }
+  .near-body > .near-row { grid-column: 2; grid-row: 2; align-self: start; flex-direction: column; }
+  .near-body > .near-tiles, .near-body > .loader, .near-body > .o-loader { grid-column: 1 / span 2; grid-row: 1 / span 2; }
+  .screen-onear .topbar { min-height: 0; }
+}

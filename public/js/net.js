@@ -20,14 +20,20 @@
  */
 (function () {
   'use strict';
-  var POLL_FAST = 700, POLL_BACKOFF = 2000, POLL_SLOW = 5000, POLL_KEEP = 90000, CONNECT_TIMEOUT = 15000, HB_EVERY = 2000, LOST_AFTER = 12000;
+  var POLL_FAST = 700, POLL_BACKOFF = 2000, POLL_SLOW = 5000, POLL_KEEP = 90000, CONNECT_TIMEOUT = 15000, HB_EVERY = 2000, LOST_AFTER = 12000, LAN_TIMEOUT = 600000;
   var MAX_CTL = 64 * 1024, MAX_SNAP = 8 * 1024;
   var COND = { latency: 0, jitter: 0, loss: 0, stallUntil: 0 };
 
   function now() { return (window.performance && performance.now) ? performance.now() : Date.now(); }
+  /* "Near" play (v10): two devices on one Wi-Fi or hotspot with NO internet. The website normally introduces the
+   * devices to each other (room code -> connection details). Here the details travel as two QR codes instead:
+   * the joining device shows one, the host scans it and shows one back. After that it is an ordinary online game.
+   * While LAN.on, the functions in `api` answer on the device itself and no request leaves it. */
+  var LAN = { on: false, role: null, me: null, inbox: [], seq: 0, lastOut: '', onOut: null, saved: null };
   function available() {
     try {
       if (typeof window.RTCPeerConnection !== 'function') return false;
+      if (LAN.on) return true;   // "near" play needs no website
       return !!(window.BB_API && window.BB_API.online === true);
     } catch (e) { return false; }
   }
@@ -76,6 +82,14 @@
   }
   function condOn() { return COND.latency > 0 || COND.jitter > 0 || COND.loss > 0 || COND.stallUntil > now(); }
 
+  /** LAN mode: wait until the browser has listed all of this device's addresses (they then sit inside the SDP), at most 3 s */
+  function gathered(pc) {
+    if (!LAN.on || pc.iceGatheringState === 'complete') return Promise.resolve();
+    return new Promise(function (res) {
+      var t = setTimeout(res, 3000);
+      pc.addEventListener('icegatheringstatechange', function () { if (pc.iceGatheringState === 'complete') { clearTimeout(t); res(); } });
+    });
+  }
   /* ---------------- one link (peer connection + ctl + snap) ---------------- */
   function Link(o) {
     var L = this;
@@ -86,7 +100,7 @@
     L.sendSignal = o.sendSignal;
     L.ctlQ = []; L.ctlAt = 0;   // conditioner FIFO for the reliable channel
     var pc = L.pc = new RTCPeerConnection({ iceServers: iceList(o.ice) });
-    pc.onicecandidate = function (e) { if (e.candidate) L.sendSignal({ t: 'ice', c: e.candidate.toJSON ? e.candidate.toJSON() : { candidate: e.candidate.candidate, sdpMid: e.candidate.sdpMid, sdpMLineIndex: e.candidate.sdpMLineIndex } }); };
+    pc.onicecandidate = function (e) { if (LAN.on) return; if (e.candidate) L.sendSignal({ t: 'ice', c: e.candidate.toJSON ? e.candidate.toJSON() : { candidate: e.candidate.candidate, sdpMid: e.candidate.sdpMid, sdpMLineIndex: e.candidate.sdpMLineIndex } }); };
     pc.onconnectionstatechange = function () {
       var s = pc.connectionState;
       if (s === 'failed' || s === 'closed') L.close('pc-' + s);
@@ -94,7 +108,7 @@
     if (o.offerer) {
       L.wire(pc.createDataChannel('ctl', { ordered: true }));
       L.wire(pc.createDataChannel('snap', { ordered: false, maxRetransmits: 0 }));
-      pc.createOffer().then(function (d) { return pc.setLocalDescription(d); }).then(function () {
+      pc.createOffer().then(function (d) { return pc.setLocalDescription(d); }).then(function () { return gathered(pc); }).then(function () {
         L.sendSignal({ t: 'offer', sdp: pc.localDescription.sdp });
       }).catch(function () { L.close('offer'); });
     } else {
@@ -139,7 +153,7 @@
       pc.setRemoteDescription({ type: 'offer', sdp: body.sdp }).then(function () {
         L.remoteSet = true; L.flushIce();
         return pc.createAnswer();
-      }).then(function (d) { return pc.setLocalDescription(d); }).then(function () {
+      }).then(function (d) { return pc.setLocalDescription(d); }).then(function () { return gathered(pc); }).then(function () {
         L.sendSignal({ t: 'answer', sdp: pc.localDescription.sdp });
       }).catch(function () { L.close('answer'); });
     } else if (body.t === 'answer' && typeof body.sdp === 'string' && body.sdp.length < 16000) {
@@ -275,7 +289,7 @@
         if (Object.keys(E.links).length >= 6) return;   // never more links than seats (+ spare for rejoins)
         L = E.makeLink(from, false);
         var LL = L;
-        L.connectTimer = setTimeout(function () { if (LL.state !== 'open') LL.close('timeout'); }, CONNECT_TIMEOUT);
+        L.connectTimer = setTimeout(function () { if (LL.state !== 'open') LL.close('timeout'); }, LAN.on ? LAN_TIMEOUT : CONNECT_TIMEOUT);
         L.signal(body);
         var early = (E.early || {})[from];
         if (early) { delete E.early[from]; early.forEach(function (b) { LL.signal(b); }); }
@@ -351,7 +365,7 @@
       return new Promise(function (resolve, reject) {
         var done = false;
         var L = E.makeLink(E.hostPeer, true);
-        var to = setTimeout(function () { if (done) return; done = true; E.close(); reject(Object.assign(new Error('connect'), { code: 'connect' })); }, CONNECT_TIMEOUT);
+        var to = setTimeout(function () { if (done) return; done = true; E.close(); reject(Object.assign(new Error('connect'), { code: 'connect' })); }, LAN.on ? LAN_TIMEOUT : CONNECT_TIMEOUT);
         E.on('open', function () { if (done) return; done = true; clearTimeout(to); resolve(E); });
         E.on('lost', function () { if (done) return; done = true; clearTimeout(to); E.close(); reject(Object.assign(new Error('connect'), { code: 'connect' })); });
         E.on('fail', function (why) { if (done) return; done = true; clearTimeout(to); E.close(); reject(Object.assign(new Error('room'), { code: why === 'token' ? 'name_taken' : 'room' })); });
@@ -360,7 +374,116 @@
     });
   }
 
+  /* ---------------- "near" play: the website's part, done on the device ---------------- */
+  function b64(bytes) { var s = '', CH = 0x8000; for (var i = 0; i < bytes.length; i += CH) s += String.fromCharCode.apply(null, bytes.subarray(i, i + CH)); return btoa(s); }
+  function unb64(str) { var s = atob(str), b = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) b[i] = s.charCodeAt(i); return b; }
+  function pipe(bytes, Stream) {
+    var st = new Blob([bytes]).stream().pipeThrough(new Stream('deflate-raw'));
+    return new Response(st).arrayBuffer().then(function (b) { return new Uint8Array(b); });
+  }
+  /** keep the SDP small: only this device's own (local network) addresses, IPv4 first, at most 4 */
+  function slimSdp(sdp) {
+    var lines = String(sdp).split(/\r?\n/), cands = [], rest = [];
+    lines.forEach(function (l) { if (/^a=candidate:/.test(l)) cands.push(l); else if (l && !/^a=end-of-candidates/.test(l)) rest.push(l); });
+    var host = cands.filter(function (c) { return / typ host/.test(c) && / udp /i.test(c); });
+    host.sort(function (a, b2) { var ra = /\.local /.test(a) ? 2 : /:[0-9a-f]*:/i.test(a.split(' ')[4] || '') ? 1 : 0, rb = /\.local /.test(b2) ? 2 : /:[0-9a-f]*:/i.test(b2.split(' ')[4] || '') ? 1 : 0; return ra - rb; });
+    return rest.concat(host.slice(0, 4)).join('\r\n') + '\r\n';
+  }
+  /* The small form ("BB2"): a QR code with little in it has big squares, which a camera reads from further away and
+   * out of focus. Only what differs between two devices is sent (the two ICE secrets, the certificate fingerprint,
+   * the role, and the local addresses); the rest of the SDP is the same every time and is written out again on arrival. */
+  function tiny(m) {
+    try {
+      var sdp = String(m.body.sdp), g = function (re) { var x = re.exec(sdp); return x ? x[1] : null; };
+      var uf = g(/a=ice-ufrag:(\S+)/), pw = g(/a=ice-pwd:(\S+)/), fp = g(/a=fingerprint:sha-256 ([0-9A-Fa-f:]+)/), su = g(/a=setup:(\w+)/), port = g(/a=sctp-port:(\d+)/) || '5000';
+      if (!uf || !pw || !fp || !su || /[|;,]/.test(uf + pw) || !/m=application \d+ UDP\/DTLS\/SCTP webrtc-datachannel/.test(sdp)) return null;
+      var fb = fp.split(':').map(function (x) { return parseInt(x, 16); }); if (fb.length !== 32 || fb.some(isNaN)) return null;
+      var cands = [];
+      slimSdp(sdp).split(/\r?\n/).forEach(function (l) { var c = /^a=candidate:\S+ 1 udp \d+ (\S+) (\d+) typ host/i.exec(l); if (c && !/[|;,]/.test(c[1])) cands.push(c[1] + ',' + c[2]); });
+      if (!cands.length) return null;
+      return 'BB2' + [m.body.t === 'offer' ? 'o' : 'a', m.from, uf, pw, b64(new Uint8Array(fb)), su, port, cands.join(';')].join('|');
+    } catch (e) { return null; }
+  }
+  function untiny(text) {
+    var a = text.slice(3).split('|');
+    if (a.length !== 8 || (a[0] !== 'o' && a[0] !== 'a') || a[1].length > 24 || !/^(actpass|active|passive)$/.test(a[5]) || !/^\d{1,5}$/.test(a[6])) throw new Error('code');
+    var fb = unb64(a[4]); if (fb.length !== 32) throw new Error('code');
+    var fp = Array.prototype.map.call(fb, function (x) { return (x < 16 ? '0' : '') + x.toString(16).toUpperCase(); }).join(':');
+    if (!/^[A-Za-z0-9+\/]{1,256}$/.test(a[2]) || !/^[A-Za-z0-9+\/]{1,256}$/.test(a[3])) throw new Error('code');
+    var lines = ['v=0', 'o=- ' + (Date.now() % 1e9) + '1 2 IN IP4 127.0.0.1', 's=-', 't=0 0', 'a=group:BUNDLE 0', 'm=application 9 UDP/DTLS/SCTP webrtc-datachannel', 'c=IN IP4 0.0.0.0'];
+    a[7].split(';').slice(0, 6).forEach(function (c, i) {
+      var q = c.split(','); if (q.length !== 2 || !/^[0-9A-Za-z.:\-]{2,80}$/.test(q[0]) || !/^\d{1,5}$/.test(q[1])) throw new Error('code');
+      lines.push('a=candidate:' + (i + 1) + ' 1 udp ' + (2122260223 - i * 256) + ' ' + q[0] + ' ' + q[1] + ' typ host generation 0');
+    });
+    lines.push('a=ice-ufrag:' + a[2], 'a=ice-pwd:' + a[3], 'a=ice-options:trickle', 'a=fingerprint:sha-256 ' + fp, 'a=setup:' + a[5], 'a=mid:0', 'a=sctp-port:' + a[6], 'a=max-message-size:262144');
+    return { from: a[1], body: { t: a[0] === 'o' ? 'offer' : 'answer', sdp: lines.join('\r\n') + '\r\n' } };
+  }
+  /** one signalling message -> the text a QR code carries ("BB2" small form; else "BB1" + deflated JSON in base64; "BB0" = not deflated) */
+  function lanPack(m) {
+    var small = LAN.noTiny ? null : tiny(m);
+    if (small) return Promise.resolve(small);
+    var o = { f: m.from, t: m.body.t === 'offer' ? 'o' : 'a', s: slimSdp(m.body.sdp) };
+    var raw = new TextEncoder().encode(JSON.stringify(o));
+    if (typeof window.CompressionStream !== 'function') return Promise.resolve('BB0' + b64(raw));
+    return pipe(raw, window.CompressionStream).then(function (z) { return 'BB1' + b64(z); }, function () { return 'BB0' + b64(raw); });
+  }
+  function lanUnpack(text) {
+    text = String(text || '').trim();
+    var head = text.slice(0, 3), bytes;
+    if (head === 'BB2') { try { return Promise.resolve(untiny(text)); } catch (e) { return Promise.reject(new Error('code')); } }
+    try { bytes = unb64(text.slice(3).replace(/\s+/g, '')); } catch (e) { return Promise.reject(new Error('code')); }
+    var p = head === 'BB1' ? pipe(bytes, window.DecompressionStream) : head === 'BB0' ? Promise.resolve(bytes) : Promise.reject(new Error('code'));
+    return p.then(function (raw) {
+      var o = JSON.parse(new TextDecoder().decode(raw));
+      if (!o || typeof o.f !== 'string' || o.f.length > 24 || typeof o.s !== 'string' || o.s.length > 8000 || (o.t !== 'o' && o.t !== 'a')) throw new Error('code');
+      return { from: o.f, body: { t: o.t === 'o' ? 'offer' : 'answer', sdp: o.s } };
+    });
+  }
+  var lanApi = {
+    create: function () { return Promise.resolve({ code: 'NEAR', token: 'lan', peerId: 'h0', ice: [] }); },
+    join: function () { return Promise.resolve({ peerId: LAN.me, token: 'lan', hostPeerId: 'h0', ice: [], mode: '1v1' }); },
+    signal: function (code, token, to, body) {
+      if (!body || (body.t !== 'offer' && body.t !== 'answer')) return Promise.resolve({});
+      return lanPack({ from: LAN.role === 'host' ? 'h0' : LAN.me, body: body }).then(function (text) {
+        LAN.lastOut = text; LAN.outKind = body.t;
+        if (LAN.onOut) { try { LAN.onOut(text, body.t); } catch (e) { /* ignore */ } }
+        return {};
+      });
+    },
+    poll: function () { return Promise.resolve({ messages: LAN.inbox.splice(0), peers: [] }); },
+    state: function () { return Promise.resolve({}); },
+    leave: function () { return Promise.resolve({}); }
+  };
+  var lan = {
+    on: function () { return LAN.on; },
+    /** switch to near play as 'host' or 'guest' (nothing is sent anywhere) */
+    start: function (role) {
+      if (!LAN.saved) { LAN.saved = {}; Object.keys(lanApi).forEach(function (k) { LAN.saved[k] = api[k]; }); }
+      Object.keys(lanApi).forEach(function (k) { api[k] = lanApi[k]; });
+      LAN.on = true; LAN.role = role; LAN.inbox = []; LAN.seq = 0; LAN.lastOut = ''; LAN.outKind = ''; LAN.onOut = null;
+      LAN.me = 'g' + Math.random().toString(36).slice(2, 8);
+    },
+    stop: function () {
+      if (LAN.saved) { Object.keys(LAN.saved).forEach(function (k) { api[k] = LAN.saved[k]; }); LAN.saved = null; }
+      LAN.on = false; LAN.role = null; LAN.onOut = null; LAN.inbox = [];
+    },
+    /** the text of a scanned code -> handed to this device's endpoint. Resolves with 'offer' | 'answer'. */
+    deliver: function (text) {
+      return lanUnpack(text).then(function (m) {
+        var want = LAN.role === 'host' ? 'offer' : 'answer';
+        if (m.body.t !== want) throw Object.assign(new Error('wrong'), { code: 'wrong' });   // scanned his own kind of code
+        LAN.inbox.push({ id: ++LAN.seq, from: m.from, body: m.body });
+        OPEN.forEach(function (E) { if (!E.closed) { if (E.pollT) { clearTimeout(E.pollT); E.pollT = 0; } E.poll(); } });
+        return m.body.t;
+      });
+    },
+    onOut: function (fn) { LAN.onOut = fn; if (fn && LAN.lastOut) { try { fn(LAN.lastOut, LAN.outKind); } catch (e) { /* ignore */ } } },
+    lastOut: function () { return LAN.lastOut; },
+    pack: lanPack, unpack: lanUnpack, noTiny: function (v) { LAN.noTiny = !!v; }
+  };
+
   window.BBNet = {
+    lan: lan,
     available: available, api: api, host: host, join: join, condition: condition, CODE_RE: CODE_RE,
     LOST_AFTER: LOST_AFTER, HB_EVERY: HB_EVERY, CONNECT_TIMEOUT: CONNECT_TIMEOUT, now: now,
     _cond: COND
