@@ -244,7 +244,11 @@
         return null;
       });
       // only on our own website; elsewhere the chain is exactly as before
-      if (!hasClaude() && onOwnServer()) return Promise.all([lp, probeServer()]);
+      if (!hasClaude() && onOwnServer()) {
+        // v10: the service worker keeps the game's own files on the device, so the page opens with no network
+        try { if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {}); } catch (e) { /* ignore */ }
+        return Promise.all([lp, probeServer()]);
+      }
       setBbApi(false, null);
       return lp;
     })().then(function () {
@@ -466,18 +470,28 @@
 
   function serverList(kind) {
     return api('GET', '/api/' + kind).then(function (j) {
-      return sortNewest((j && Array.isArray(j.items)) ? j.items.map(plain) : []);
+      var list = sortNewest((j && Array.isArray(j.items)) ? j.items.map(plain) : []);
+      mirrorList(kind, list);   // v10: keep a copy on the device for playing with no network
+      return list;
     });
   }
   function serverPath(kind, id) { return '/api/' + kind + '/' + encodeURIComponent(id); }
   function serverPut(kind, o) {
     return enqueue(kind + '/' + o.id, function () {
       return api('PUT', serverPath(kind, o.id), o, WRITE_TIMEOUT);
-    }).then(function (j) { return plain((j && j.item) || o); });
+    }).then(function (j) {
+      var it = plain((j && j.item) || o);
+      try {   // v10: the offline copy follows every save
+        if (local && kind !== 'parts') local.put(kind, it.id, it).then(function () {
+          var ids = mirrorIds(kind); if (ids.indexOf(it.id) < 0) { ids.push(it.id); window.localStorage.setItem('bb-mirror:' + kind, JSON.stringify(ids)); }
+        }).catch(function () {});
+      } catch (e) { /* ignore */ }
+      return it;
+    });
   }
   function serverDel(kind, id) {
     return enqueue(kind + '/' + id, function () { return api('DELETE', serverPath(kind, id), {}, WRITE_TIMEOUT); })
-      .then(function () { return undefined; });
+      .then(function () { try { if (local && mirrorIds(kind).indexOf(id) >= 0) { local.del(kind, id).catch(function () {}); if (kind === 'parts') local.del('blobs', id).catch(function () {}); } } catch (e) { /* ignore */ } return undefined; });
   }
   function serverAddPart(input, id, blob) {
     return blobToB64(blob).then(function (b64) {
@@ -488,6 +502,48 @@
     }).then(function (j) { return plain(j.part); });
   }
   function settingsCacheKey() { return 'srv:' + (srv ? srv.user.id : ''); }
+
+  /* ---- v10 offline copy -------------------------------------------------------------------------------------
+   * With no network the website cannot reach the account, and the game then runs on this device's own storage
+   * (exactly as a guest's does). So that the player's people, battles, progress and uploaded parts are there too,
+   * every list read from the account is ALSO written to the device. Things made by a guest on this device are left
+   * alone: only ids that came from the account before are removed when the account no longer has them.
+   * What is changed while offline stays on the device; it is not sent to the account later. */
+  function mirrorIds(kind) { try { return JSON.parse(window.localStorage.getItem('bb-mirror:' + kind) || '[]') || []; } catch (e) { return []; } }
+  function mirrorList(kind, items) {
+    if (!local || mode !== 'server' || !Array.isArray(items)) return;
+    try {
+      var ids = items.map(function (i) { return i.id; }), gone = mirrorIds(kind).filter(function (id) { return ids.indexOf(id) < 0; });
+      var revs = {}; try { revs = JSON.parse(window.localStorage.getItem('bb-mirror:rev') || '{}') || {}; } catch (e) { revs = {}; }
+      var p = Promise.resolve();
+      items.forEach(function (it) {
+        p = p.then(function () {
+          if (kind !== 'parts') return local.put(kind, it.id, plain(it));
+          if (it.builtin || !it.rev) return null;
+          var part = plain(it);
+          if (revs[it.id] === String(it.rev)) return local.put('parts', it.id, part);   // picture already on the device
+          return fetch('/api/img/' + encodeURIComponent(it.id) + '?v=' + encodeURIComponent(it.rev), { credentials: 'same-origin' })
+            .then(function (r) { if (!r.ok) throw new Error('img'); return r.arrayBuffer(); })
+            .then(function (buf) { return local.put('blobs', it.id, { type: 'image/png', buf: buf }); })
+            .then(function () { revs[it.id] = String(it.rev); return local.put('parts', it.id, part); });
+        }).catch(function () { /* one item failed: carry on with the rest */ });
+      });
+      gone.forEach(function (id) {
+        p = p.then(function () { return local.del(kind, id); }).then(function () { if (kind === 'parts') { delete revs[id]; return local.del('blobs', id); } }).catch(function () {});
+      });
+      p.then(function () {
+        try { window.localStorage.setItem('bb-mirror:' + kind, JSON.stringify(ids)); if (kind === 'parts') window.localStorage.setItem('bb-mirror:rev', JSON.stringify(revs)); } catch (e) { /* ignore */ }
+      });
+    } catch (e) { /* the offline copy is a convenience: never let it break a read */ }
+  }
+  function mirrorSettings(o) {
+    if (!local || mode !== 'server' || !o) return;
+    var stars = function (x) { var n = Number(x && x.progress && x.progress.stars); return isFinite(n) ? n : 0; };
+    local.get('settings', 'main').then(function (cur) {
+      if (cur && stars(cur) > stars(o)) return;   // the device already holds more progress (played offline): keep it
+      return local.put('settings', 'main', plain(o));
+    }).catch(function () {});
+  }
 
   // ------------------------------------------------------------ normalisers
   function makePart(input, id, assetId) {
@@ -668,6 +724,7 @@
           if (!j || !j.settings) return cached();
           var o = normSettings(j.settings);
           enqueue('local:settings/' + settingsCacheKey(), function () { return local.put('settings', settingsCacheKey(), o); }).catch(function () {});
+          mirrorSettings(o);
           return o;
         }, function (e) {
           console.warn('Store: settings read failed, using this account\'s local copy', e);
@@ -691,6 +748,7 @@
       var o = normSettings(s);
       if (mode === 'server') {
         enqueue('local:settings/' + settingsCacheKey(), function () { return local.put('settings', settingsCacheKey(), o); }).catch(function () {});
+        mirrorSettings(o);
         return enqueue('settings/main', function () { return api('PUT', '/api/settings', o, WRITE_TIMEOUT); })
           .then(function () { return plain(o); });
       }
