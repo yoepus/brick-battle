@@ -1572,3 +1572,8 @@ body.compact .obj-middle .oh-bar { width: 46px; }
 .near-next.pulse-me { --btn: 84px; animation: tut-pulse 1s ease-in-out infinite; }
 .qr-scan.nocam { display: flex; flex-direction: column; gap: 8px; align-items: center; justify-content: center; }
 .nocam-why { color: #fff; opacity: .8; font-size: 14px; }
+
+.near-dbg { color: #fff; opacity: .85; font: 12px/1.35 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; max-width: 100%; margin: 0; text-align: left; }
+@media (orientation: landscape) and (max-height: 560px) { .near-body > .near-dbg { grid-column: 2; grid-row: 2; align-self: end; font-size: 10px; } }
+
+.near-dbg-fail { position: absolute; left: 12px; bottom: 10px; right: 12px; font-size: 13px; }

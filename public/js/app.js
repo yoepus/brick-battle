@@ -8963,7 +8963,7 @@
       return navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' } } }).then(function (st) { NEAR_WARM = st; return true; }, function () { return false; });
     } catch (e) { return Promise.resolve(false); }
   }
-  var NEAR_WARM = null;
+  var NEAR_WARM = null, NEAR_INFO = '';
   function camCool() { try { if (NEAR_WARM) NEAR_WARM.getTracks().forEach(function (t) { t.stop(); }); } catch (e) { /* ignore */ } NEAR_WARM = null; }
 
   function renderONear() {
@@ -8978,14 +8978,25 @@
     s.appendChild(onlineTopbar(cancel));
     var body = h('div', 'near-body'); s.appendChild(body);
     APP.appendChild(s);
-    function clear() { if (live.scan) { live.scan.stop(); live.scan = null; } while (body.firstChild) body.removeChild(body.firstChild); }
+    function clear() { if (live.scan) { live.scan.stop(); live.scan = null; } if (live.dbgT) { clearInterval(live.dbgT); live.dbgT = 0; } while (body.firstChild) body.removeChild(body.firstChild); }
+    /** small status text while the two devices try to reach each other (for whoever looks after the game) */
+    function status() {
+      var pre = h('pre', 'near-dbg'), t0 = Date.now(); body.appendChild(pre);
+      var up = function () { if (live.done || !pre.isConnected) { clearInterval(live.dbgT); live.dbgT = 0; return; } try { var d = LAN.debug(); if (!/no link yet/.test(d)) live.lastDbg = d; pre.textContent = Math.round((Date.now() - t0) / 1000) + ' s\n' + d; } catch (e) { /* ignore */ } };
+      live.dbgT = setInterval(up, 1000); up();
+    }
     function head(icon, word, n) {
       var hd = h('div', 'near-head');
       hd.appendChild(h('span', 'near-n', String(n)));
       hd.appendChild(iconEl(icon, 'near-ic')); hd.appendChild(h('span', 'near-w', word));
       body.appendChild(hd); say(word);
     }
-    function fail() { cleanup(); live.done = true; try { LAN.onOut(null); LAN.stop(); } catch (e) { /* ignore */ } go('ofail'); }
+    function fail(er) {
+      // keep what was known at the moment it failed, to show on the failure screen
+      var now = ''; try { now = LAN.debug(); } catch (e) { now = ''; }
+      NEAR_INFO = 'near: ' + String(er && (er.code || er.message) || 'failed').slice(0, 30) + '\n' + (/no link yet/.test(now) && live.lastDbg ? live.lastDbg : now);
+      cleanup(); live.done = true; try { LAN.onOut(null); LAN.stop(); } catch (e) { /* ignore */ } go('ofail');
+    }
 
     function choose() {
       clear();
@@ -9013,7 +9024,7 @@
           window.BBOnline.join('NEAR', myNick()).then(function (S) {
             if (live.done) { try { S.leave(); } catch (e) { /* ignore */ } return; }
             live.done = true; cleanup(); onlineBegin(S); go('lobby');
-          }, function () { if (!live.done) fail(); });
+          }, function (er) { if (!live.done) fail(er); });
         }
       }, fail);
     }
@@ -9025,8 +9036,10 @@
       var row = h('div', 'row center near-row');
       if (n === 1) row.appendChild(btn({ icon: 'camera', word: 'scan', cls: 'green near-next pulse-me', onClick: function () { scanStep(2); } }));
       else { var w = h('div', 'near-wait'); w.appendChild(iconEl('hourglass')); row.appendChild(w); }
+      var isAnswer = n === 2;
       row.appendChild(btn({ icon: 'copy', word: 'copy', cls: 'small grey near-copy', silent: true, onClick: function () { try { navigator.clipboard.writeText(text); sfx('click'); } catch (e) { /* ignore */ } } }));
       body.appendChild(row);
+      if (isAnswer) status();
       s.setAttribute('data-step', 'show' + n);
     }
     /** scan the other device's code. n = 1: the host scans the joiner's; n = 2: the joiner scans the host's. */
@@ -9041,7 +9054,7 @@
         LAN.deliver(text).then(function () {
           sfx('coin');
           if (live.scan) { live.scan.stop(); live.scan = null; }
-          clear(); body.appendChild(loaderEl());   // host: his answer code appears in a moment; joiner: the link comes up
+          clear(); body.appendChild(loaderEl()); status();   // host: his answer code appears in a moment; joiner: the link comes up
           s.setAttribute('data-step', 'wait' + n);
         }, function () { taken = false; sfx('clunk'); bump(box); });   // not the right code (his own, or something else)
       }
@@ -9169,6 +9182,7 @@
     help.appendChild(h('p', null, kind === 'host' ? 'The other computer that started this game has left or lost its connection.' : 'Some home, school or phone networks block direct connections between two computers.'));
     help.appendChild(h('p', null, kind === 'host' ? 'Start a new game from the online screen.' : 'Try again, or join from another network (for example a home Wi-Fi instead of a school one).'));
     row.appendChild(btn({ icon: 'help', word: '?', cls: 'small grey fail-q', silent: true, onClick: function () { s.classList.toggle('help-open'); } }));
+    if (NEAR_INFO && kind !== 'host') { s.appendChild(h('pre', 'near-dbg near-dbg-fail', NEAR_INFO)); NEAR_INFO = ''; }
     if (kind === 'host' && LOST_WHY) art.appendChild(h('div', 'fail-why', 'code: ' + LOST_WHY.replace(/[^a-z0-9-]/gi, '').slice(0, 20)));   // which kind of break (for whoever looks after the game)
     s.appendChild(row);
     s.appendChild(help);

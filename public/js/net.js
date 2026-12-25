@@ -400,7 +400,6 @@
       var fb = fp.split(':').map(function (x) { return parseInt(x, 16); }); if (fb.length !== 32 || fb.some(isNaN)) return null;
       var cands = [];
       slimSdp(sdp).split(/\r?\n/).forEach(function (l) { var c = /^a=candidate:\S+ 1 udp \d+ (\S+) (\d+) typ host/i.exec(l); if (c && !/[|;,]/.test(c[1])) cands.push(c[1] + ',' + c[2]); });
-      if (!cands.length) return null;
       return 'BB2' + [m.body.t === 'offer' ? 'o' : 'a', m.from, uf, pw, b64(new Uint8Array(fb)), su, port, cands.join(';')].join('|');
     } catch (e) { return null; }
   }
@@ -411,7 +410,7 @@
     var fp = Array.prototype.map.call(fb, function (x) { return (x < 16 ? '0' : '') + x.toString(16).toUpperCase(); }).join(':');
     if (!/^[A-Za-z0-9+\/]{1,256}$/.test(a[2]) || !/^[A-Za-z0-9+\/]{1,256}$/.test(a[3])) throw new Error('code');
     var lines = ['v=0', 'o=- ' + (Date.now() % 1e9) + '1 2 IN IP4 127.0.0.1', 's=-', 't=0 0', 'a=group:BUNDLE 0', 'm=application 9 UDP/DTLS/SCTP webrtc-datachannel', 'c=IN IP4 0.0.0.0'];
-    a[7].split(';').slice(0, 6).forEach(function (c, i) {
+    a[7].split(';').filter(Boolean).slice(0, 6).forEach(function (c, i) {
       var q = c.split(','); if (q.length !== 2 || !/^[0-9A-Za-z.:\-]{2,80}$/.test(q[0]) || !/^\d{1,5}$/.test(q[1])) throw new Error('code');
       lines.push('a=candidate:' + (i + 1) + ' 1 udp ' + (2122260223 - i * 256) + ' ' + q[0] + ' ' + q[1] + ' typ host generation 0');
     });
@@ -479,6 +478,20 @@
     },
     onOut: function (fn) { LAN.onOut = fn; if (fn && LAN.lastOut) { try { fn(LAN.lastOut, LAN.outKind); } catch (e) { /* ignore */ } } },
     lastOut: function () { return LAN.lastOut; },
+    /** for the waiting screen: what each link reports (state, this device's addresses, the other's) */
+    debug: function () {
+      var out = [];
+      OPEN.forEach(function (E) {
+        Object.keys(E.links).forEach(function (k) {
+          var L = E.links[k], pc = L.pc; if (!pc) return;
+          var list = function (d) { var r = []; String(d && d.sdp || '').split(/\r?\n/).forEach(function (l) { var c = /^a=candidate:\S+ \d+ \w+ \d+ (\S+) (\d+) typ (\w+)/.exec(l); if (c) r.push((/\.local$/.test(c[1]) ? 'hidden-name' : c[1]) + ' ' + c[3]); }); return r.length ? r.join(', ') : 'none'; };
+          out.push('link ' + L.state + ' / ice ' + pc.iceConnectionState + ' / ' + (pc.connectionState || '?') + ' / gather ' + pc.iceGatheringState);
+          out.push('mine: ' + list(pc.localDescription)); out.push('other: ' + list(pc.remoteDescription));
+        });
+      });
+      if (!out.length) out.push('no link yet');
+      return out.join('\n');
+    },
     pack: lanPack, unpack: lanUnpack, noTiny: function (v) { LAN.noTiny = !!v; }
   };
 
