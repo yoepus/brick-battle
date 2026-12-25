@@ -8938,14 +8938,21 @@
     }
     SC.start = function () {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return Promise.reject(new Error('nocam'));
-      return navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } }).then(function (st) {
-        if (SC.stopped) { st.getTracks().forEach(function (t) { t.stop(); }); return; }
+      // The camera opened when "host" / "join" was pressed is used again. Opening the same camera a second time while
+      // the first is still running fails or stays black on some phones (seen on a Samsung).
+      var live = null;
+      try { if (NEAR_WARM && NEAR_WARM.getVideoTracks().some(function (t) { return t.readyState === 'live'; })) live = NEAR_WARM; } catch (e) { live = null; }
+      var open = live ? Promise.resolve(live) : navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' } } })
+        .catch(function () { return navigator.mediaDevices.getUserMedia({ audio: false, video: true }); });   // any camera at all
+      return open.then(function (st) {
+        if (SC.stopped) { if (st !== NEAR_WARM) st.getTracks().forEach(function (t) { t.stop(); }); return; }
+        SC.shared = st === NEAR_WARM;
         SC.stream = st; SC.ok = true; video.srcObject = st;
         var pl = video.play(); if (pl && pl.catch) pl.catch(function () { /* ignore */ });
         SC.timer = setInterval(tick, 180);
       });
     };
-    SC.stop = function () { SC.stopped = true; if (SC.timer) clearInterval(SC.timer); try { if (SC.stream) SC.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) { /* ignore */ } try { video.srcObject = null; } catch (e) { /* ignore */ } };
+    SC.stop = function () { SC.stopped = true; if (SC.timer) clearInterval(SC.timer); try { if (SC.stream && !SC.shared) SC.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) { /* ignore */ } try { video.srcObject = null; } catch (e) { /* ignore */ } };
     return SC;
   }
   /** ask for the camera once, up front. Besides scanning, a page that may use the camera gets the device's real
@@ -9016,7 +9023,7 @@
       head('qr', 'show', n);
       var wrap = h('div', 'qr-wrap'); wrap.appendChild(qrCanvas(text)); body.appendChild(wrap);
       var row = h('div', 'row center near-row');
-      if (n === 1) row.appendChild(btn({ icon: 'camera', word: 'scan', cls: 'green near-next', onClick: function () { scanStep(2); } }));
+      if (n === 1) row.appendChild(btn({ icon: 'camera', word: 'scan', cls: 'green near-next pulse-me', onClick: function () { scanStep(2); } }));
       else { var w = h('div', 'near-wait'); w.appendChild(iconEl('hourglass')); row.appendChild(w); }
       row.appendChild(btn({ icon: 'copy', word: 'copy', cls: 'small grey near-copy', silent: true, onClick: function () { try { navigator.clipboard.writeText(text); sfx('click'); } catch (e) { /* ignore */ } } }));
       body.appendChild(row);
@@ -9039,7 +9046,11 @@
         }, function () { taken = false; sfx('clunk'); bump(box); });   // not the right code (his own, or something else)
       }
       live.scan = qrScanner(box, take);
-      live.scan.start().catch(function () { box.classList.add('nocam'); box.appendChild(iconEl('camera', 'nocam-ic')); });
+      live.scan.start().catch(function (er) {
+        box.classList.add('nocam'); box.appendChild(iconEl('camera', 'nocam-ic'));
+        box.appendChild(h('div', 'nocam-why', String(er && (er.name || er.message) || 'camera').slice(0, 40)));
+        box.appendChild(btn({ icon: 'camera', word: 'again', cls: 'green nocam-again', onClick: function () { camCool(); scanStep(n); } }));
+      });
       var row = h('div', 'row center near-row');
       if (n === 2) row.appendChild(btn({ icon: 'qr', word: 'show', cls: 'small blue near-back', onClick: function () { var t = LAN.lastOut(); if (t) showCode(t, 1); } }));
       // no camera (or it will not read): the code can be pasted as text

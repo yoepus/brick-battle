@@ -1568,3 +1568,7 @@ body.compact .obj-middle .oh-bar { width: 46px; }
   .near-body > .near-tiles, .near-body > .loader, .near-body > .o-loader { grid-column: 1 / span 2; grid-row: 1 / span 2; }
   .screen-onear .topbar { min-height: 0; }
 }
+
+.near-next.pulse-me { --btn: 84px; animation: tut-pulse 1s ease-in-out infinite; }
+.qr-scan.nocam { display: flex; flex-direction: column; gap: 8px; align-items: center; justify-content: center; }
+.nocam-why { color: #fff; opacity: .8; font-size: 14px; }
