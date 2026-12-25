@@ -271,6 +271,7 @@ export function createHandler(env = process.env, opts = {}) {
     if (p === '/api/health' && m === 'GET') {
       const out = { ok: true, db: cfg.db ? 'ok' : 'missing', schema: 0, accounts: cfg.accounts, registration: cfg.registration,
         admin: cfg.admin, online: cfg.online, uploads: cfg.accounts && cfg.allowUploads };
+      out.relay = !!(cfg.cfTurnKeyId && cfg.cfTurnToken);   // true = a relay is set up for players who cannot connect directly
       // Names only (never values), to make a missing or mis-named database setting easy to spot.
       if (cfg.dbVar) out.dbVar = cfg.dbVar;
       else out.dbHint = Object.keys(process.env).filter((n) => /(DATABASE|POSTGRES|PG|NEON)/i.test(n)).sort().slice(0, 30);

@@ -86,6 +86,10 @@ export function loadConfig(env = process.env) {
     maxUploadBytes: int(env.MAX_UPLOAD_BYTES, 400 * 1024, 1024, 2 * 1024 * 1024),
     maxTotalImageBytes: int(env.MAX_TOTAL_IMAGE_MB, 700, 1, 100000) * 1024 * 1024,
     ice: parseIce(env.ICE_SERVERS, warnings),
+    // Optional relay (Cloudflare Realtime TURN) for players whose networks will not connect directly (a phone hotspot,
+    // strict routers, some countries). Both values come from a "TURN key" made in the Cloudflare dashboard.
+    cfTurnKeyId: /^[A-Za-z0-9_-]{8,128}$/.test(String(env.CF_TURN_KEY_ID || '').trim()) ? String(env.CF_TURN_KEY_ID).trim() : '',
+    cfTurnToken: /^[A-Za-z0-9._-]{16,512}$/.test(String(env.CF_TURN_API_TOKEN || '').trim()) ? String(env.CF_TURN_API_TOKEN).trim() : '',
     // Force the Secure cookie flag. On Vercel every request is https, so it is always set there.
     cookieSecure: onVercel || bool(env.COOKIE_SECURE, false),
     // Test hook only (scales every rate-limit window/lockout). Ignored on Vercel.

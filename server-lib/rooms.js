@@ -40,6 +40,43 @@ function newPeerId() { return 'p' + crypto.randomBytes(9).toString('base64url');
 function newToken() { return crypto.randomBytes(32).toString('base64url'); }
 const sha = (t) => crypto.createHash('sha256').update(t).digest('hex');
 
+/* Relay (TURN) settings for one player. With a Cloudflare TURN key configured, short-lived credentials are asked for
+ * (valid 6 hours, kept for up to 1 hour per server instance so most joins need no extra call) and put in front of the
+ * usual list. Any failure (no key, Cloudflare not answering within 3 s) simply gives the usual list. */
+const TURN_TTL = 6 * 3600, TURN_KEEP_MS = 3600 * 1000;
+let turnCache = null;   // { at, ice }
+export async function iceFor(cfg, fetchImpl) {
+  if (!cfg.cfTurnKeyId || !cfg.cfTurnToken) return cfg.ice;
+  if (turnCache && Date.now() - turnCache.at < TURN_KEEP_MS && turnCache.key === cfg.cfTurnKeyId) return turnCache.ice;
+  const f = fetchImpl || globalThis.fetch;
+  try {
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 3000);
+    const r = await f('https://rtc.live.cloudflare.com/v1/turn/keys/' + encodeURIComponent(cfg.cfTurnKeyId) + '/credentials/generate-ice-servers', {
+      method: 'POST', signal: ctl.signal,
+      headers: { Authorization: 'Bearer ' + cfg.cfTurnToken, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ttl: TURN_TTL })
+    });
+    clearTimeout(t);
+    if (!r.ok) throw new Error('turn ' + r.status);
+    const j = await r.json();
+    const got = (j && Array.isArray(j.iceServers) ? j.iceServers : [])
+      .filter((s) => s && s.urls && [].concat(s.urls).every((u) => typeof u === 'string' && /^(stun|stuns|turn|turns):/.test(u)))
+      .map((s) => {
+        // browsers refuse port 53; keep the list short (each entry costs connection time)
+        const urls = [].concat(s.urls).filter((u) => !/:53(\?|$)/.test(u)).slice(0, 6);
+        const o = { urls }; if (s.username) o.username = String(s.username); if (s.credential) o.credential = String(s.credential); return o;
+      }).filter((s) => s.urls.length);
+    if (!got.some((s) => s.urls.some((u) => /^turns?:/.test(u)))) throw new Error('turn: no relay in the answer');
+    const ice = got.concat(cfg.ice).slice(0, 5);
+    turnCache = { at: Date.now(), ice, key: cfg.cfTurnKeyId };
+    return ice;
+  } catch (e) {
+    console.warn('[rooms] relay credentials not available: ' + String(e && e.message || e).slice(0, 80));
+    return cfg.ice;
+  }
+}
+export function resetTurnCache() { turnCache = null; }
+
 export function makeRooms(d) {
   const { cfg, db, H, auth, limits, ROOM_STALE_MS } = d;
   const { HttpError } = H;
@@ -81,7 +118,7 @@ export function makeRooms(d) {
           SELECT $1, $2, $3, $4, $5, $6, $6 WHERE EXISTS (SELECT 1 FROM rooms WHERE code = $1 AND host_peer = $2)`,
         [code, peerId, who.name, who.userId, sha(token), now]]
       ]);
-      if (r[1].rows.length) return H.sendJson(res, 201, { code, peerId, token, ice: cfg.ice, name: who.name });
+      if (r[1].rows.length) return H.sendJson(res, 201, { code, peerId, token, ice: await iceFor(cfg), name: who.name });
     }
     throw new HttpError(503, 'busy');
   }
@@ -121,7 +158,7 @@ export function makeRooms(d) {
     const out = r[1].rows[0];
     if (out && out.inserted) {
       await touchRoom(code, now);
-      return H.sendJson(res, 200, { peerId, token, hostPeerId: out.host_peer, mode: out.mode, ice: cfg.ice, name: who.name, rejoin: out.removed > 0 });
+      return H.sendJson(res, 200, { peerId, token, hostPeerId: out.host_peer, mode: out.mode, ice: await iceFor(cfg), name: who.name, rejoin: out.removed > 0 });
     }
     // refused: work out why (read-only)
     const pre = (await db.query(`SELECT r.mode, r.state, r.last_seen,
